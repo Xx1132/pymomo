@@ -12,7 +12,11 @@ import httpx
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 
 from py_momo_sdk._async.http import AsyncHttpClient
-from py_momo_sdk.exceptions import PyMomoSDKError, ResourceNotFoundError
+from py_momo_sdk.exceptions import (
+    PyMomoSDKError,
+    ResourceNotFoundError,
+    WebhookVerificationError,
+)
 from py_momo_sdk.http import (
     DEFAULT_MAX_RESPONSE_BYTES,
     HttpClient,
@@ -23,9 +27,11 @@ from py_momo_sdk.providers.models import (
     BalanceResult,
     DisbursementRequest,
     NormalizedStatus,
+    ObservationSource,
     PaymentRequest,
     PaymentResult,
     ProviderCapabilities,
+    StatusFinality,
     validate_operation_kind,
 )
 from py_momo_sdk.telemetry import TelemetryHook
@@ -850,36 +856,191 @@ def _resolve_wave_client_reference(
     return generate_reference_id()
 
 
+def _wave_finality(
+    status: NormalizedStatus, source: ObservationSource
+) -> StatusFinality:
+    if status in (NormalizedStatus.INITIATED, NormalizedStatus.PENDING):
+        return StatusFinality.NON_FINAL
+    if status == NormalizedStatus.EXPIRED and source != ObservationSource.WEBHOOK:
+        return StatusFinality.PROVISIONAL
+    return StatusFinality.FINAL
+
+
 def _map_wave_session_to_result(
-    provider: str, session: WaveCheckoutSession
+    provider: str,
+    session: WaveCheckoutSession,
+    *,
+    source: ObservationSource = ObservationSource.POLL,
 ) -> PaymentResult:
+    status = _map_wave_session_status(session)
+    raw_status = (
+        session.checkout_status
+        if status == NormalizedStatus.EXPIRED
+        and session.checkout_status.strip().lower() == "expired"
+        else (session.payment_status or session.checkout_status or None)
+    )
     return PaymentResult(
         provider=provider,
         reference_id=session.id,
-        status=_map_wave_session_status(session),
+        status=status,
         amount=session.amount,
         currency=session.currency,
         external_id=session.client_reference,
         provider_transaction_id=session.transaction_id,
         checkout_url=session.wave_launch_url,
         reason=_extract_wave_error(session.last_payment_error),
+        raw_status=raw_status,
+        source=source,
+        finality=_wave_finality(status, source),
+        supports_status_polling=True,
         raw=session.model_dump(mode="json"),
     )
 
 
 def _map_wave_payout_to_result(
-    provider: str, payout: WavePayoutResponse
+    provider: str,
+    payout: WavePayoutResponse,
+    *,
+    source: ObservationSource = ObservationSource.POLL,
 ) -> PaymentResult:
+    status = _map_wave_status(payout.status)
     return PaymentResult(
         provider=provider,
         reference_id=payout.id,
-        status=_map_wave_status(payout.status),
+        status=status,
         amount=payout.receive_amount,
         currency=payout.currency,
         external_id=payout.client_reference,
         provider_transaction_id=payout.transaction_id,
         reason=_extract_wave_error(payout.payout_error),
+        raw_status=payout.status or None,
+        source=source,
+        finality=_wave_finality(status, source),
+        supports_status_polling=True,
         raw=payout.model_dump(mode="json"),
+    )
+
+
+_WAVE_EVENT_STATUS_MAP: dict[str, NormalizedStatus] = {
+    "checkout.session.completed": NormalizedStatus.SUCCEEDED,
+    "checkout.session.expired": NormalizedStatus.EXPIRED,
+    "checkout.session.payment_failed": NormalizedStatus.FAILED,
+    "checkout.session.refunded": NormalizedStatus.REVERSED,
+    "b2b.payment_received": NormalizedStatus.SUCCEEDED,
+    "b2b.payment_failed": NormalizedStatus.FAILED,
+    "merchant.payment_received": NormalizedStatus.SUCCEEDED,
+    "payout.succeeded": NormalizedStatus.SUCCEEDED,
+    "payout.completed": NormalizedStatus.SUCCEEDED,
+    "payout.failed": NormalizedStatus.FAILED,
+    "payout.reversed": NormalizedStatus.REVERSED,
+}
+
+
+def parse_wave_webhook(
+    payload: dict[str, Any], *, reference_id: str | None = None
+) -> PaymentResult:
+    """Parse a Wave webhook event payload into a normalized ``PaymentResult``."""
+    if not isinstance(payload, dict):
+        raise WebhookVerificationError("Wave webhook payload must be a JSON object")
+    event_type = str(payload.get("type") or "").strip().lower()
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise WebhookVerificationError("Wave webhook payload missing 'data' object")
+
+    raw_payment_status = str(data.get("payment_status") or "").strip()
+    raw_checkout_status = str(data.get("checkout_status") or "").strip()
+    raw_payout_status = str(data.get("status") or "").strip()
+
+    status: NormalizedStatus | None = None
+    raw_status: str | None = None
+
+    if raw_payment_status or raw_checkout_status:
+        mapped_pay = (
+            _map_wave_status(raw_payment_status)
+            if raw_payment_status
+            else NormalizedStatus.PENDING
+        )
+        if mapped_pay in (NormalizedStatus.SUCCEEDED, NormalizedStatus.REVERSED):
+            status = mapped_pay
+            raw_status = raw_payment_status
+        elif raw_checkout_status.lower() == "expired":
+            status = NormalizedStatus.EXPIRED
+            raw_status = raw_checkout_status
+        elif raw_payment_status:
+            status = mapped_pay
+            raw_status = raw_payment_status
+        else:
+            status = _map_wave_status(raw_checkout_status)
+            raw_status = raw_checkout_status
+    elif raw_payout_status:
+        status = _map_wave_status(raw_payout_status)
+        raw_status = raw_payout_status
+    elif event_type in _WAVE_EVENT_STATUS_MAP:
+        status = _WAVE_EVENT_STATUS_MAP[event_type]
+        raw_status = event_type
+    else:
+        raise WebhookVerificationError(
+            "Wave webhook payload missing recognizable status or event type"
+        )
+
+    raw_ref = (
+        reference_id
+        or data.get("id")
+        or data.get("client_reference")
+        or payload.get("id")
+    )
+    resolved_ref = str(raw_ref).strip() if raw_ref is not None else ""
+    if not resolved_ref:
+        raise WebhookVerificationError(
+            "Wave webhook payload is missing a transaction identifier"
+        )
+
+    amount_val = data.get("amount")
+    if amount_val is None:
+        amount_val = data.get("receive_amount")
+    amount = str(amount_val) if amount_val is not None else None
+    currency_val = data.get("currency")
+    currency = (
+        str(currency_val).strip().upper()
+        if isinstance(currency_val, str) and currency_val.strip()
+        else None
+    )
+    client_ref = (
+        str(data["client_reference"]).strip()
+        if isinstance(data.get("client_reference"), str)
+        and data["client_reference"].strip()
+        else None
+    )
+    tx_id = (
+        str(data["transaction_id"]).strip()
+        if isinstance(data.get("transaction_id"), str)
+        and data["transaction_id"].strip()
+        else None
+    )
+    launch_url = (
+        str(data["wave_launch_url"]).strip()
+        if isinstance(data.get("wave_launch_url"), str)
+        and data["wave_launch_url"].strip()
+        else None
+    )
+    err_obj = data.get("last_payment_error") or data.get("payout_error")
+    reason = _extract_wave_error(err_obj) if isinstance(err_obj, dict) else None
+
+    return PaymentResult(
+        provider="wave",
+        reference_id=resolved_ref,
+        status=status,
+        amount=amount,
+        currency=currency,
+        external_id=client_ref,
+        provider_transaction_id=tx_id,
+        checkout_url=launch_url,
+        reason=reason,
+        raw_status=raw_status,
+        source=ObservationSource.WEBHOOK,
+        finality=_wave_finality(status, ObservationSource.WEBHOOK),
+        supports_status_polling=True,
+        raw=payload,
     )
 
 
@@ -914,7 +1075,9 @@ class WaveProvider:
             success_url=request.callback_url,
             error_url=None,
         )
-        return _map_wave_session_to_result(self.name, session)
+        return _map_wave_session_to_result(
+            self.name, session, source=ObservationSource.INITIATION
+        )
 
     def disburse(self, request: DisbursementRequest) -> PaymentResult:
         client_ref = _resolve_wave_client_reference(
@@ -927,7 +1090,9 @@ class WaveProvider:
             client_reference=client_ref,
             payment_reason=request.payer_message or None,
         )
-        return _map_wave_payout_to_result(self.name, payout)
+        return _map_wave_payout_to_result(
+            self.name, payout, source=ObservationSource.INITIATION
+        )
 
     def get_status(
         self, reference_id: str, *, kind: str = "collection"
@@ -947,7 +1112,9 @@ class WaveProvider:
                         provider=self.name,
                     )
                 payout = payout_matches[0]
-            return _map_wave_payout_to_result(self.name, payout)
+            return _map_wave_payout_to_result(
+                self.name, payout, source=ObservationSource.POLL
+            )
         if cleaned.startswith("cos-"):
             session = self._client.get_checkout_session(cleaned)
         else:
@@ -960,7 +1127,9 @@ class WaveProvider:
                     provider=self.name,
                 )
             session = session_matches[0]
-        return _map_wave_session_to_result(self.name, session)
+        return _map_wave_session_to_result(
+            self.name, session, source=ObservationSource.POLL
+        )
 
     def get_balance(
         self, *, kind: str = "collection", currency: str | None = None
@@ -1010,7 +1179,9 @@ class AsyncWaveProvider:
             success_url=request.callback_url,
             error_url=None,
         )
-        return _map_wave_session_to_result(self.name, session)
+        return _map_wave_session_to_result(
+            self.name, session, source=ObservationSource.INITIATION
+        )
 
     async def disburse(self, request: DisbursementRequest) -> PaymentResult:
         client_ref = _resolve_wave_client_reference(
@@ -1023,7 +1194,9 @@ class AsyncWaveProvider:
             client_reference=client_ref,
             payment_reason=request.payer_message or None,
         )
-        return _map_wave_payout_to_result(self.name, payout)
+        return _map_wave_payout_to_result(
+            self.name, payout, source=ObservationSource.INITIATION
+        )
 
     async def get_status(
         self, reference_id: str, *, kind: str = "collection"
@@ -1043,7 +1216,9 @@ class AsyncWaveProvider:
                         provider=self.name,
                     )
                 payout = payout_matches[0]
-            return _map_wave_payout_to_result(self.name, payout)
+            return _map_wave_payout_to_result(
+                self.name, payout, source=ObservationSource.POLL
+            )
         if cleaned.startswith("cos-"):
             session = await self._client.get_checkout_session(cleaned)
         else:
@@ -1056,7 +1231,9 @@ class AsyncWaveProvider:
                     provider=self.name,
                 )
             session = session_matches[0]
-        return _map_wave_session_to_result(self.name, session)
+        return _map_wave_session_to_result(
+            self.name, session, source=ObservationSource.POLL
+        )
 
     async def get_balance(
         self, *, kind: str = "collection", currency: str | None = None

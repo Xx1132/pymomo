@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from py_momo_sdk.providers.airtel import AirtelMoneyProvider, AsyncAirtelMoneyProvider
+from py_momo_sdk.providers.airtel import (
+    AirtelMoneyProvider,
+    AsyncAirtelMoneyProvider,
+    parse_airtel_webhook,
+)
 from py_momo_sdk.providers.base import AsyncPaymentProvider, PaymentProvider
 from py_momo_sdk.providers.flutterwave import (
     AsyncFlutterwaveClient,
@@ -8,14 +12,22 @@ from py_momo_sdk.providers.flutterwave import (
     FlutterwaveClient,
     FlutterwaveConfig,
     FlutterwaveProvider,
+    parse_flutterwave_webhook,
 )
 from py_momo_sdk.providers.models import (
     BalanceResult,
     DisbursementRequest,
+    MultiRailReconciliation,
     NormalizedStatus,
+    ObservationSource,
     PaymentRequest,
     PaymentResult,
     ProviderCapabilities,
+    StatusFinality,
+    StatusTransition,
+    TransitionKind,
+    reconcile_multi_rail,
+    reconcile_status,
 )
 from py_momo_sdk.providers.mpesa import (
     AsyncMpesaClient,
@@ -29,8 +41,13 @@ from py_momo_sdk.providers.mpesa import (
     encrypt_mpesa_security_credential,
     parse_mpesa_b2c_callback,
     parse_mpesa_stk_callback,
+    parse_mpesa_webhook,
 )
-from py_momo_sdk.providers.mtn import AsyncMtnMomoProvider, MtnMomoProvider
+from py_momo_sdk.providers.mtn import (
+    AsyncMtnMomoProvider,
+    MtnMomoProvider,
+    parse_mtn_webhook,
+)
 from py_momo_sdk.providers.orange import (
     AsyncOrangeMoneyClient,
     AsyncOrangeMoneyProvider,
@@ -38,6 +55,7 @@ from py_momo_sdk.providers.orange import (
     OrangeMoneyConfig,
     OrangeMoneyProvider,
     OrangePaymentContextStore,
+    parse_orange_webhook,
 )
 from py_momo_sdk.providers.paystack import (
     AsyncPaystackClient,
@@ -45,11 +63,13 @@ from py_momo_sdk.providers.paystack import (
     PaystackClient,
     PaystackConfig,
     PaystackProvider,
+    parse_paystack_webhook,
 )
 from py_momo_sdk.providers.router import (
     AsyncPaymentRouter,
     PaymentRouter,
     discover_provider_plugins,
+    parse_webhook,
 )
 from py_momo_sdk.providers.wave import (
     AsyncWaveClient,
@@ -60,6 +80,7 @@ from py_momo_sdk.providers.wave import (
     WaveConfig,
     WavePayoutResponse,
     WaveProvider,
+    parse_wave_webhook,
 )
 
 __all__ = [
@@ -90,7 +111,9 @@ __all__ = [
     "MpesaStkPushResponse",
     "MpesaStkQueryResponse",
     "MtnMomoProvider",
+    "MultiRailReconciliation",
     "NormalizedStatus",
+    "ObservationSource",
     "OrangeMoneyClient",
     "OrangeMoneyConfig",
     "OrangeMoneyProvider",
@@ -103,6 +126,9 @@ __all__ = [
     "PaystackConfig",
     "PaystackProvider",
     "ProviderCapabilities",
+    "StatusFinality",
+    "StatusTransition",
+    "TransitionKind",
     "WaveBalanceResponse",
     "WaveCheckoutSession",
     "WaveClient",
@@ -111,6 +137,16 @@ __all__ = [
     "WaveProvider",
     "discover_provider_plugins",
     "encrypt_mpesa_security_credential",
+    "parse_airtel_webhook",
+    "parse_flutterwave_webhook",
     "parse_mpesa_b2c_callback",
     "parse_mpesa_stk_callback",
+    "parse_mpesa_webhook",
+    "parse_mtn_webhook",
+    "parse_orange_webhook",
+    "parse_paystack_webhook",
+    "parse_wave_webhook",
+    "parse_webhook",
+    "reconcile_multi_rail",
+    "reconcile_status",
 ]

@@ -9,16 +9,22 @@ from urllib.parse import quote
 import httpx
 
 from py_momo_sdk._async.http import AsyncHttpClient
-from py_momo_sdk.exceptions import PyMomoSDKError, ResourceNotFoundError
+from py_momo_sdk.exceptions import (
+    PyMomoSDKError,
+    ResourceNotFoundError,
+    WebhookVerificationError,
+)
 from py_momo_sdk.frameworks import verify_constant_time_token
 from py_momo_sdk.http import DEFAULT_MAX_RESPONSE_BYTES, HttpClient, parse_json_dict
 from py_momo_sdk.providers.models import (
     BalanceResult,
     DisbursementRequest,
     NormalizedStatus,
+    ObservationSource,
     PaymentRequest,
     PaymentResult,
     ProviderCapabilities,
+    StatusFinality,
     validate_email_address,
     validate_operation_kind,
 )
@@ -834,31 +840,85 @@ def _is_numeric_flw_transfer_id(reference_id: str) -> bool:
     return cleaned.isascii() and cleaned.isdigit()
 
 
+def _flw_finality(status: NormalizedStatus) -> StatusFinality:
+    if status in (NormalizedStatus.INITIATED, NormalizedStatus.PENDING):
+        return StatusFinality.NON_FINAL
+    return StatusFinality.FINAL
+
+
 def _map_flw_transfer_data(
     provider: str,
     reference_id: str,
     data: dict[str, Any],
     raw: dict[str, Any],
+    *,
+    source: ObservationSource = ObservationSource.POLL,
 ) -> PaymentResult:
     amount = str(data["amount"]) if data.get("amount") is not None else None
     tx_id = str(data["id"]) if data.get("id") is not None else None
-    ext_ref = (
-        str(data["reference"])
-        if isinstance(data.get("reference"), str) and data["reference"]
-        else None
-    )
+    ext_val = data.get("tx_ref") or data.get("reference")
+    ext_ref = str(ext_val) if isinstance(ext_val, str) and ext_val else None
     reason_val = data.get("complete_message") or data.get("processor_response")
     reason = str(reason_val) if isinstance(reason_val, str) and reason_val else None
+    raw_status = str(data.get("status", "pending")).strip() or "pending"
+    status = _map_flw_status(raw_status)
     return PaymentResult(
         provider=provider,
         reference_id=reference_id,
-        status=_map_flw_status(str(data.get("status", "pending"))),
+        status=status,
         amount=amount,
         currency=data.get("currency"),
         provider_transaction_id=tx_id,
         external_id=ext_ref,
         reason=reason,
+        raw_status=raw_status,
+        source=source,
+        finality=_flw_finality(status),
+        supports_status_polling=True,
         raw=raw,
+    )
+
+
+def parse_flutterwave_webhook(
+    payload: dict[str, Any], *, reference_id: str | None = None
+) -> PaymentResult:
+    """Parse a Flutterwave webhook event payload into a normalized ``PaymentResult``."""
+    if not isinstance(payload, dict):
+        raise WebhookVerificationError(
+            "Flutterwave webhook payload must be a JSON object"
+        )
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise WebhookVerificationError(
+            "Flutterwave webhook payload missing 'data' object"
+        )
+    raw_status_val = data.get("status")
+    raw_status = (
+        str(raw_status_val).strip()
+        if raw_status_val is not None and str(raw_status_val).strip()
+        else ""
+    )
+    if not raw_status:
+        raise WebhookVerificationError(
+            "Flutterwave webhook 'data' object missing 'status'"
+        )
+    raw_ref = (
+        reference_id
+        or data.get("tx_ref")
+        or data.get("reference")
+        or (str(data["id"]) if data.get("id") is not None else None)
+    )
+    resolved_ref = str(raw_ref).strip() if raw_ref is not None else ""
+    if not resolved_ref:
+        raise WebhookVerificationError(
+            "Flutterwave webhook payload is missing a transaction reference"
+        )
+    return _map_flw_transfer_data(
+        "flutterwave",
+        resolved_ref,
+        data,
+        payload,
+        source=ObservationSource.WEBHOOK,
     )
 
 
@@ -939,6 +999,10 @@ class FlutterwaveProvider:
             currency=request.currency,
             external_id=request.external_id or ref,
             checkout_url=data.get("link"),
+            raw_status="pending",
+            source=ObservationSource.INITIATION,
+            finality=StatusFinality.NON_FINAL,
+            supports_status_polling=True,
             raw=res,
         )
 
@@ -954,13 +1018,19 @@ class FlutterwaveProvider:
             callback_url=request.callback_url,
         )
         data = _unwrap_flw_data(res)
+        raw_status = str(data.get("status", "pending")).strip() or "pending"
+        status = _map_flw_status(raw_status)
         return PaymentResult(
             provider=self.name,
             reference_id=str(data.get("id") or data.get("reference") or ref),
-            status=_map_flw_status(str(data.get("status", "pending"))),
+            status=status,
             amount=request.amount,
             currency=request.currency,
             external_id=str(data.get("reference") or ref),
+            raw_status=raw_status,
+            source=ObservationSource.INITIATION,
+            finality=_flw_finality(status),
+            supports_status_polling=True,
             raw=res,
         )
 
@@ -1033,6 +1103,10 @@ class AsyncFlutterwaveProvider:
             currency=request.currency,
             external_id=request.external_id or ref,
             checkout_url=data.get("link"),
+            raw_status="pending",
+            source=ObservationSource.INITIATION,
+            finality=StatusFinality.NON_FINAL,
+            supports_status_polling=True,
             raw=res,
         )
 
@@ -1048,13 +1122,19 @@ class AsyncFlutterwaveProvider:
             callback_url=request.callback_url,
         )
         data = _unwrap_flw_data(res)
+        raw_status = str(data.get("status", "pending")).strip() or "pending"
+        status = _map_flw_status(raw_status)
         return PaymentResult(
             provider=self.name,
             reference_id=str(data.get("id") or data.get("reference") or ref),
-            status=_map_flw_status(str(data.get("status", "pending"))),
+            status=status,
             amount=request.amount,
             currency=request.currency,
             external_id=str(data.get("reference") or ref),
+            raw_status=raw_status,
+            source=ObservationSource.INITIATION,
+            finality=_flw_finality(status),
+            supports_status_polling=True,
             raw=res,
         )
 

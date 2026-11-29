@@ -252,6 +252,11 @@ _AIRTEL_SUCCESS_STATUSES = frozenset({"TS", "SUCCESS", "SUCCESSFUL"})
 _AIRTEL_PENDING_STATUSES = frozenset(
     {"TIP", "PENDING", "INITIATED", "02", "AMBIGUOUS", "TA"}
 )
+_AIRTEL_EXPIRED_STATUSES = frozenset({"TE", "EXPIRED"})
+_AIRTEL_REVERSED_STATUSES = frozenset({"TR", "REVERSED", "REFUNDED"})
+_AIRTEL_DEFINITIVE_FAILED_STATUSES = frozenset(
+    {"TF", "FAILED", "FAIL", "REJECTED", "CANCELLED", "CANCELED"}
+)
 
 
 class AirtelDisbursementPayee(BaseModel):
@@ -371,6 +376,20 @@ class AirtelTransactionResponse(BaseModel):
             return tx_status in _AIRTEL_PENDING_STATUSES
         return self.status.result_code in ("00", "02", "DP0000000000", None)
 
+    def is_expired(self) -> bool:
+        """Verify if the transaction status is explicitly expired."""
+        if self.status.success is False:
+            return False
+        tx_status = self._normalized_tx_status()
+        return tx_status is not None and tx_status in _AIRTEL_EXPIRED_STATUSES
+
+    def is_reversed(self) -> bool:
+        """Verify if the transaction status is reversed or refunded."""
+        if self.status.success is False:
+            return False
+        tx_status = self._normalized_tx_status()
+        return tx_status is not None and tx_status in _AIRTEL_REVERSED_STATUSES
+
     def is_failed(self) -> bool:
         """Verify if the transaction status is failed."""
         if self.status.success is False:
@@ -380,6 +399,7 @@ class AirtelTransactionResponse(BaseModel):
             return (
                 tx_status not in _AIRTEL_SUCCESS_STATUSES
                 and tx_status not in _AIRTEL_PENDING_STATUSES
+                and tx_status not in _AIRTEL_REVERSED_STATUSES
             )
         return self.status.result_code not in ("00", "02", "DP0000000000", None)
 

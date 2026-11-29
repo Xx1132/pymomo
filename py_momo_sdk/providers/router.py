@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import json
 import logging
 import re
 import threading
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -15,8 +16,11 @@ from py_momo_sdk.exceptions import (
     MissingCredentialsError,
     PyMomoSDKError,
     PyMomoSDKServerError,
+    WebhookVerificationError,
 )
+from py_momo_sdk.providers.airtel import parse_airtel_webhook
 from py_momo_sdk.providers.base import AsyncPaymentProvider, PaymentProvider
+from py_momo_sdk.providers.flutterwave import parse_flutterwave_webhook
 from py_momo_sdk.providers.models import (
     BalanceResult,
     DisbursementRequest,
@@ -24,6 +28,11 @@ from py_momo_sdk.providers.models import (
     PaymentResult,
     validate_operation_kind,
 )
+from py_momo_sdk.providers.mpesa import parse_mpesa_webhook
+from py_momo_sdk.providers.mtn import parse_mtn_webhook
+from py_momo_sdk.providers.orange import parse_orange_webhook
+from py_momo_sdk.providers.paystack import parse_paystack_webhook
+from py_momo_sdk.providers.wave import parse_wave_webhook
 from py_momo_sdk.utils import (
     detect_carrier_from_msisdn,
     generate_reference_id,
@@ -40,6 +49,108 @@ _PROVIDER_METHODS = ("collect", "disburse", "get_status", "get_balance")
 _SAFE_ROUTER_REF_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _PAYSTACK_TRANSFER_REF_RE = re.compile(r"^[a-z0-9_-]{16,50}$")
 _RequestT = TypeVar("_RequestT", PaymentRequest, DisbursementRequest)
+
+_WebhookParser = Callable[..., PaymentResult]
+_BUILTIN_WEBHOOK_PARSERS: dict[str, _WebhookParser] = {
+    "mtn": parse_mtn_webhook,
+    "mtn_momo": parse_mtn_webhook,
+    "airtel": parse_airtel_webhook,
+    "airtel_money": parse_airtel_webhook,
+    "mpesa": parse_mpesa_webhook,
+    "m_pesa": parse_mpesa_webhook,
+    "safaricom_mpesa": parse_mpesa_webhook,
+    "wave": parse_wave_webhook,
+    "paystack": parse_paystack_webhook,
+    "flutterwave": parse_flutterwave_webhook,
+    "flw": parse_flutterwave_webhook,
+    "orange": parse_orange_webhook,
+    "orange_money": parse_orange_webhook,
+}
+
+
+def _coerce_webhook_payload_dict(
+    payload: dict[str, Any] | bytes | str,
+) -> dict[str, Any]:
+    if isinstance(payload, dict):
+        return payload
+    if isinstance(payload, bytes):
+        try:
+            decoded = payload.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise WebhookVerificationError(
+                "Webhook payload must be valid UTF-8 JSON"
+            ) from exc
+    elif isinstance(payload, str):
+        decoded = payload
+    else:
+        raise WebhookVerificationError(
+            "Webhook payload must be a JSON object, UTF-8 bytes, or JSON string"
+        )
+    try:
+        parsed = json.loads(decoded)
+    except json.JSONDecodeError as exc:
+        raise WebhookVerificationError("Webhook payload is not valid JSON") from exc
+    if not isinstance(parsed, dict):
+        raise WebhookVerificationError("Webhook payload must decode to a JSON object")
+    return parsed
+
+
+def parse_webhook(
+    provider: str,
+    payload: dict[str, Any] | bytes | str,
+    *,
+    reference_id: str | None = None,
+) -> PaymentResult:
+    """Parse a provider webhook payload into a normalized ``PaymentResult``.
+
+    Supports all seven built-in rails (``mtn_momo``, ``airtel_money``, ``mpesa``,
+    ``wave``, ``paystack``, ``flutterwave``, and ``orange_money``) as well as
+    common short aliases (``mtn``, ``airtel``, ``flw``, ``orange``).
+
+    Args:
+        provider: Provider identifier or alias.
+        payload: Decoded webhook JSON dict, raw UTF-8 JSON ``bytes``, or JSON ``str``.
+        reference_id: Optional fallback reference ID when the rail's callback body
+            omits the merchant reference (for example Orange Money ``notif_url``).
+
+    Returns:
+        A normalized :class:`PaymentResult` with ``source=ObservationSource.WEBHOOK``
+        and rail-accurate ``finality`` / ``supports_status_polling`` flags.
+    """
+    if not isinstance(provider, str) or not provider.strip():
+        raise ValueError("provider must be a non-empty string")
+    key = provider.strip().lower().replace("-", "_")
+    parser = _BUILTIN_WEBHOOK_PARSERS.get(key)
+    if parser is None:
+        raise PyMomoSDKError(f"Unsupported webhook provider: {provider}")
+    body = _coerce_webhook_payload_dict(payload)
+    return parser(body, reference_id=reference_id)
+
+
+def _dispatch_provider_webhook(
+    registered_provider: Any | None,
+    provider: str,
+    payload: dict[str, Any] | bytes | str,
+    *,
+    reference_id: str | None = None,
+) -> PaymentResult:
+    if registered_provider is not None:
+        custom_parser = getattr(registered_provider, "parse_webhook", None)
+        if callable(custom_parser):
+            body = _coerce_webhook_payload_dict(payload)
+            sig = inspect.signature(custom_parser)
+            if "reference_id" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                parsed = custom_parser(body, reference_id=reference_id)
+            else:
+                parsed = custom_parser(body)
+            if not isinstance(parsed, PaymentResult):
+                raise PyMomoSDKError(
+                    f"Custom provider '{provider}' parse_webhook must return PaymentResult"
+                )
+            return parsed
+    return parse_webhook(provider, payload, reference_id=reference_id)
 
 
 def _derive_candidate_reference_id(
@@ -554,6 +665,20 @@ class PaymentRouter:
             return target.get_balance(kind=kind, currency=currency)
         return target.get_balance(kind=kind)
 
+    def parse_webhook(
+        self,
+        provider: str,
+        payload: dict[str, Any] | bytes | str,
+        *,
+        reference_id: str | None = None,
+    ) -> PaymentResult:
+        """Parse an incoming webhook payload for ``provider`` into a ``PaymentResult``."""
+        with self._lock:
+            registered = self._providers.get(provider)
+        return _dispatch_provider_webhook(
+            registered, provider, payload, reference_id=reference_id
+        )
+
     def close(self) -> None:
         """Close all registered providers that expose a ``close()`` method."""
         with self._lock:
@@ -857,6 +982,20 @@ class AsyncPaymentRouter:
         if currency is not None:
             return await target.get_balance(kind=kind, currency=currency)
         return await target.get_balance(kind=kind)
+
+    def parse_webhook(
+        self,
+        provider: str,
+        payload: dict[str, Any] | bytes | str,
+        *,
+        reference_id: str | None = None,
+    ) -> PaymentResult:
+        """Parse an incoming webhook payload for ``provider`` into a ``PaymentResult``."""
+        with self._lock:
+            registered = self._providers.get(provider)
+        return _dispatch_provider_webhook(
+            registered, provider, payload, reference_id=reference_id
+        )
 
     async def aclose(self) -> None:
         """Asynchronously close all registered providers that expose ``aclose()`` or ``close()``."""

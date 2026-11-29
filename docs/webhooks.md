@@ -111,6 +111,47 @@ result = WebhookHandler.parse_transaction_notification(
 print(f"Status: {result.status}, successful: {result.is_successful()}")
 ```
 
+### Unified multi-provider webhook parsing
+
+After verifying the webhook's signature, token, or source IP, use `parse_webhook(provider, payload)` (or `router.parse_webhook(provider, payload)`) to map incoming callbacks from any of the seven supported rails (`mtn_momo`, `airtel_money`, `mpesa`, `wave`, `paystack`, `flutterwave`, `orange_money`) into the same `PaymentResult` and `NormalizedStatus` enum, complete with `source=ObservationSource.WEBHOOK` and rail-accurate `finality`:
+
+```python
+from py_momo_sdk import NormalizedStatus, ObservationSource, parse_webhook
+
+paystack_event = parse_webhook(
+    "paystack",
+    {
+        "event": "charge.success",
+        "data": {
+            "id": 302961,
+            "status": "success",
+            "reference": "ps-order-1001",
+            "amount": 25000,
+            "currency": "NGN",
+        },
+    },
+)
+assert paystack_event.status == NormalizedStatus.SUCCEEDED
+assert paystack_event.source == ObservationSource.WEBHOOK
+assert paystack_event.is_final() is True
+
+airtel_event = parse_webhook(
+    "airtel_money",
+    {
+        "transaction": {
+            "id": "tx-ug-1001",
+            "status_code": "TS",
+            "airtel_money_id": "MP260101.1234.C00001",
+            "message": "Paid UGX 5,000",
+        }
+    },
+)
+assert airtel_event.status == NormalizedStatus.SUCCEEDED
+assert airtel_event.is_final() is True
+```
+
+You can also pass raw verified UTF-8 JSON `bytes` directly from `verify_raw_webhook_request()`, `create_asgi_webhook_verifier()`, or `verify_django_webhook_request()` into `parse_webhook()`. See [Multi-provider orchestration](providers.md#status-finality-re-querying-and-late-settlement-reconciliation) for reconciling webhook observations against earlier polled snapshots.
+
 ## Timestamped HMAC signatures and framework helpers
 
 For gateways such as Wave that sign webhooks with a replay-protection timestamp (`t=<unix_ts>,v1=<hex>`), use `WebhookHandler.verify_timestamped_hmac_signature()` (passing `timestamp_separator=""` for Wave's live `Wave-Signature` format and an optional `replay_check` callback to reject duplicate deliveries).

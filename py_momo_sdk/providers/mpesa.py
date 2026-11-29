@@ -15,15 +15,21 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from py_momo_sdk._async.http import AsyncHttpClient
 from py_momo_sdk.auth import TokenCache
-from py_momo_sdk.exceptions import PyMomoSDKError, PyMomoSDKServerError
+from py_momo_sdk.exceptions import (
+    PyMomoSDKError,
+    PyMomoSDKServerError,
+    WebhookVerificationError,
+)
 from py_momo_sdk.http import DEFAULT_MAX_RESPONSE_BYTES, HttpClient, parse_model
 from py_momo_sdk.providers.models import (
     BalanceResult,
     DisbursementRequest,
     NormalizedStatus,
+    ObservationSource,
     PaymentRequest,
     PaymentResult,
     ProviderCapabilities,
+    StatusFinality,
     validate_operation_kind,
 )
 from py_momo_sdk.telemetry import TelemetryHook
@@ -238,6 +244,10 @@ def parse_mpesa_stk_callback(payload: dict[str, Any]) -> PaymentResult:
         provider_transaction_id=receipt,
         external_id=merchant_id or None,
         reason=result_desc,
+        raw_status=code_str or None,
+        source=ObservationSource.WEBHOOK,
+        finality=StatusFinality.NON_FINAL if not code_str else StatusFinality.FINAL,
+        supports_status_polling=True,
         raw=payload,
     )
 
@@ -292,8 +302,37 @@ def parse_mpesa_b2c_callback(payload: dict[str, Any]) -> PaymentResult:
         provider_transaction_id=receipt,
         external_id=orig_id or None,
         reason=result_desc,
+        raw_status=code_str or None,
+        source=ObservationSource.WEBHOOK,
+        finality=StatusFinality.NON_FINAL if not code_str else StatusFinality.FINAL,
+        supports_status_polling=False,
         raw=payload,
     )
+
+
+def parse_mpesa_webhook(
+    payload: dict[str, Any], *, reference_id: str | None = None
+) -> PaymentResult:
+    """Parse an M-Pesa STK Push or B2C ResultURL webhook payload into ``PaymentResult``."""
+    if not isinstance(payload, dict):
+        raise WebhookVerificationError("M-Pesa webhook payload must be a JSON object")
+    body = payload.get("Body")
+    if isinstance(body, dict) and isinstance(body.get("stkCallback"), dict):
+        result = parse_mpesa_stk_callback(payload)
+    elif isinstance(payload.get("Result"), dict):
+        result = parse_mpesa_b2c_callback(payload)
+    else:
+        raise WebhookVerificationError(
+            "Unrecognized M-Pesa webhook payload: expected 'Body.stkCallback' or 'Result'"
+        )
+    if not result.reference_id:
+        if reference_id and reference_id.strip():
+            result = result.model_copy(update={"reference_id": reference_id.strip()})
+        else:
+            raise WebhookVerificationError(
+                "M-Pesa webhook payload is missing a transaction identifier"
+            )
+    return result
 
 
 def _is_daraja_processing_error(exc: PyMomoSDKServerError) -> bool:
@@ -443,6 +482,7 @@ class MpesaStkQueryResponse(BaseModel):
     checkout_request_id: str = Field(default="", alias="CheckoutRequestID")
     result_code: str | int | None = Field(default=None, alias="ResultCode")
     result_desc: str = Field(default="", alias="ResultDesc")
+    error_code: str | None = Field(default=None, alias="errorCode")
 
 
 class MpesaB2CResponse(BaseModel):
@@ -617,6 +657,7 @@ class MpesaClient:
                     CheckoutRequestID=cleaned_id,
                     ResultCode=None,
                     ResultDesc=exc.reason or "The transaction is being processed",
+                    errorCode=_DARAJA_STK_PROCESSING_CODE,
                 )
             raise
         return parse_model(response, MpesaStkQueryResponse, reference_id=cleaned_id)
@@ -1033,6 +1074,7 @@ class AsyncMpesaClient:
                     CheckoutRequestID=cleaned_id,
                     ResultCode=None,
                     ResultDesc=exc.reason or "The transaction is being processed",
+                    errorCode=_DARAJA_STK_PROCESSING_CODE,
                 )
             raise
         return parse_model(response, MpesaStkQueryResponse, reference_id=cleaned_id)
@@ -1283,19 +1325,38 @@ class AsyncMpesaClient:
         await self.close()
 
 
+_MPESA_DEFINITIVE_FAILURE_CODES = frozenset(
+    {"1", "1025", "1032", "1036", "2001", "2006"}
+)
+
+
 def _map_mpesa_query(reference_id: str, result: MpesaStkQueryResponse) -> PaymentResult:
     code = "" if result.result_code is None else str(result.result_code).strip()
     if not code:
         status = NormalizedStatus.PENDING
+        finality = StatusFinality.NON_FINAL
+        raw_status: str | None = result.error_code or None
     elif code == "0":
         status = NormalizedStatus.SUCCEEDED
+        finality = StatusFinality.FINAL
+        raw_status = code
     else:
         status = NormalizedStatus.FAILED
+        finality = (
+            StatusFinality.FINAL
+            if code in _MPESA_DEFINITIVE_FAILURE_CODES
+            else StatusFinality.PROVISIONAL
+        )
+        raw_status = code
     return PaymentResult(
         provider="mpesa",
         reference_id=reference_id,
         status=status,
         reason=result.result_desc or None,
+        raw_status=raw_status,
+        source=ObservationSource.POLL,
+        finality=finality,
+        supports_status_polling=True,
         raw=result.model_dump(mode="json"),
     )
 
@@ -1344,6 +1405,14 @@ class MpesaProvider:
             currency=request.currency,
             external_id=request.external_id or None,
             reason=res.response_description or None,
+            raw_status=res.response_code or None,
+            source=ObservationSource.INITIATION,
+            finality=(
+                StatusFinality.NON_FINAL
+                if status == NormalizedStatus.PENDING
+                else StatusFinality.FINAL
+            ),
+            supports_status_polling=(status == NormalizedStatus.PENDING),
             raw=res.model_dump(mode="json"),
         )
 
@@ -1373,6 +1442,14 @@ class MpesaProvider:
             currency=request.currency,
             external_id=request.external_id or None,
             reason=res.response_description or None,
+            raw_status=res.response_code or None,
+            source=ObservationSource.INITIATION,
+            finality=(
+                StatusFinality.NON_FINAL
+                if status == NormalizedStatus.PENDING
+                else StatusFinality.FINAL
+            ),
+            supports_status_polling=False,
             raw=res.model_dump(mode="json"),
         )
 
@@ -1447,6 +1524,14 @@ class AsyncMpesaProvider:
             currency=request.currency,
             external_id=request.external_id or None,
             reason=res.response_description or None,
+            raw_status=res.response_code or None,
+            source=ObservationSource.INITIATION,
+            finality=(
+                StatusFinality.NON_FINAL
+                if status == NormalizedStatus.PENDING
+                else StatusFinality.FINAL
+            ),
+            supports_status_polling=(status == NormalizedStatus.PENDING),
             raw=res.model_dump(mode="json"),
         )
 
@@ -1476,6 +1561,14 @@ class AsyncMpesaProvider:
             currency=request.currency,
             external_id=request.external_id or None,
             reason=res.response_description or None,
+            raw_status=res.response_code or None,
+            source=ObservationSource.INITIATION,
+            finality=(
+                StatusFinality.NON_FINAL
+                if status == NormalizedStatus.PENDING
+                else StatusFinality.FINAL
+            ),
+            supports_status_polling=False,
             raw=res.model_dump(mode="json"),
         )
 

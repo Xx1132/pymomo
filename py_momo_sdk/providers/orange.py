@@ -27,9 +27,11 @@ from py_momo_sdk.providers.models import (
     BalanceResult,
     DisbursementRequest,
     NormalizedStatus,
+    ObservationSource,
     PaymentRequest,
     PaymentResult,
     ProviderCapabilities,
+    StatusFinality,
     validate_operation_kind,
 )
 from py_momo_sdk.telemetry import TelemetryHook
@@ -339,6 +341,86 @@ def _map_orange_status(raw_status: str) -> NormalizedStatus:
     if norm in ("FAILED", "CANCELLED", "CANCELED"):
         return NormalizedStatus.FAILED
     return NormalizedStatus.PENDING
+
+
+def _orange_finality(
+    status: NormalizedStatus, source: ObservationSource
+) -> StatusFinality:
+    if status in (NormalizedStatus.INITIATED, NormalizedStatus.PENDING):
+        return StatusFinality.NON_FINAL
+    if status == NormalizedStatus.EXPIRED and source != ObservationSource.WEBHOOK:
+        return StatusFinality.PROVISIONAL
+    return StatusFinality.FINAL
+
+
+def parse_orange_webhook(
+    payload: dict[str, Any], *, reference_id: str | None = None
+) -> PaymentResult:
+    """Parse an Orange Money ``notif_url`` webhook payload into ``PaymentResult``."""
+    if not isinstance(payload, dict):
+        raise WebhookVerificationError(
+            "Orange Money webhook payload must be a JSON object"
+        )
+    raw_status_val = payload.get("status")
+    raw_status = (
+        str(raw_status_val).strip()
+        if raw_status_val is not None and str(raw_status_val).strip()
+        else ""
+    )
+    if not raw_status:
+        raise WebhookVerificationError("Orange Money webhook payload missing 'status'")
+    txnid_val = payload.get("txnid")
+    txnid = (
+        str(txnid_val).strip()
+        if txnid_val is not None and str(txnid_val).strip()
+        else None
+    )
+    pay_token_val = payload.get("pay_token")
+    pay_token = (
+        str(pay_token_val).strip()
+        if pay_token_val is not None and str(pay_token_val).strip()
+        else None
+    )
+    order_id_val = payload.get("order_id")
+    order_id = (
+        str(order_id_val).strip()
+        if order_id_val is not None and str(order_id_val).strip()
+        else None
+    )
+    resolved_ref = (
+        (reference_id.strip() if isinstance(reference_id, str) else "")
+        or pay_token
+        or order_id
+        or txnid
+        or ""
+    )
+    if not resolved_ref:
+        raise WebhookVerificationError(
+            "Orange Money webhook payload is missing a transaction identifier"
+        )
+    status = _map_orange_status(raw_status)
+    amount_val = payload.get("amount")
+    amount = str(amount_val).strip() if amount_val is not None else None
+    currency_val = payload.get("currency")
+    currency = (
+        str(currency_val).strip().upper()
+        if isinstance(currency_val, str) and currency_val.strip()
+        else None
+    )
+    return PaymentResult(
+        provider="orange_money",
+        reference_id=resolved_ref,
+        status=status,
+        amount=amount or None,
+        currency=currency,
+        provider_transaction_id=txnid,
+        external_id=order_id,
+        raw_status=raw_status,
+        source=ObservationSource.WEBHOOK,
+        finality=_orange_finality(status, ObservationSource.WEBHOOK),
+        supports_status_polling=True,
+        raw=payload,
+    )
 
 
 class OrangeMoneyClient:
@@ -953,6 +1035,10 @@ class OrangeMoneyProvider:
             currency=request.currency,
             external_id=order_id,
             checkout_url=res.get("payment_url"),
+            raw_status="INITIATED",
+            source=ObservationSource.INITIATION,
+            finality=StatusFinality.NON_FINAL,
+            supports_status_polling=True,
             raw=res,
         )
 
@@ -998,14 +1084,20 @@ class OrangeMoneyProvider:
             if raw_txnid is not None and str(raw_txnid).strip()
             else None
         )
+        raw_status = str(res.get("status", "PENDING")).strip() or "PENDING"
+        status = _map_orange_status(raw_status)
         return PaymentResult(
             provider=self.name,
             reference_id=reference_id,
-            status=_map_orange_status(str(res.get("status", "PENDING"))),
+            status=status,
             amount=resolved_amount,
             currency=resolved_currency,
             provider_transaction_id=txnid,
             external_id=resolved_order_id,
+            raw_status=raw_status,
+            source=ObservationSource.POLL,
+            finality=_orange_finality(status, ObservationSource.POLL),
+            supports_status_polling=True,
             raw=res,
         )
 
@@ -1057,6 +1149,10 @@ class AsyncOrangeMoneyProvider:
             currency=request.currency,
             external_id=order_id,
             checkout_url=res.get("payment_url"),
+            raw_status="INITIATED",
+            source=ObservationSource.INITIATION,
+            finality=StatusFinality.NON_FINAL,
+            supports_status_polling=True,
             raw=res,
         )
 
@@ -1102,14 +1198,20 @@ class AsyncOrangeMoneyProvider:
             if raw_txnid is not None and str(raw_txnid).strip()
             else None
         )
+        raw_status = str(res.get("status", "PENDING")).strip() or "PENDING"
+        status = _map_orange_status(raw_status)
         return PaymentResult(
             provider=self.name,
             reference_id=reference_id,
-            status=_map_orange_status(str(res.get("status", "PENDING"))),
+            status=status,
             amount=resolved_amount,
             currency=resolved_currency,
             provider_transaction_id=txnid,
             external_id=resolved_order_id,
+            raw_status=raw_status,
+            source=ObservationSource.POLL,
+            finality=_orange_finality(status, ObservationSource.POLL),
+            supports_status_polling=True,
             raw=res,
         )
 

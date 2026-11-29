@@ -10,15 +10,17 @@ from urllib.parse import urlencode
 import httpx
 
 from py_momo_sdk._async.http import AsyncHttpClient
-from py_momo_sdk.exceptions import PyMomoSDKError
+from py_momo_sdk.exceptions import PyMomoSDKError, WebhookVerificationError
 from py_momo_sdk.http import DEFAULT_MAX_RESPONSE_BYTES, HttpClient, parse_json_dict
 from py_momo_sdk.providers.models import (
     BalanceResult,
     DisbursementRequest,
     NormalizedStatus,
+    ObservationSource,
     PaymentRequest,
     PaymentResult,
     ProviderCapabilities,
+    StatusFinality,
     validate_email_address,
     validate_operation_kind,
 )
@@ -204,11 +206,25 @@ def _map_paystack_status(raw_status: str) -> NormalizedStatus:
     norm = raw_status.strip().lower()
     if norm in ("success", "succeeded"):
         return NormalizedStatus.SUCCEEDED
-    if norm in ("failed", "abandoned", "rejected", "blocked"):
+    if norm in ("abandoned",):
+        return NormalizedStatus.EXPIRED
+    if norm in ("failed", "rejected", "blocked"):
         return NormalizedStatus.FAILED
     if norm in ("reversed",):
         return NormalizedStatus.REVERSED
     return NormalizedStatus.PENDING
+
+
+def _paystack_finality(
+    raw_status: str, status: NormalizedStatus, source: ObservationSource
+) -> StatusFinality:
+    del source
+    norm = raw_status.strip().lower()
+    if status in (NormalizedStatus.INITIATED, NormalizedStatus.PENDING):
+        return StatusFinality.NON_FINAL
+    if norm == "abandoned" or status == NormalizedStatus.EXPIRED:
+        return StatusFinality.PROVISIONAL
+    return StatusFinality.FINAL
 
 
 _PAYSTACK_TRANSFER_REF_RE = re.compile(r"^[a-z0-9_-]{16,50}$")
@@ -249,7 +265,11 @@ def _validate_paystack_channels(channels: Sequence[str]) -> list[str]:
 
 
 def _map_paystack_status_response(
-    provider: str, reference_id: str, res: dict[str, Any]
+    provider: str,
+    reference_id: str,
+    res: dict[str, Any],
+    *,
+    source: ObservationSource = ObservationSource.POLL,
 ) -> PaymentResult:
     data = _unwrap_paystack_data(res)
     amount = (
@@ -258,15 +278,103 @@ def _map_paystack_status_response(
     tx_id = str(data["id"]) if data.get("id") is not None else None
     reason_val = data.get("gateway_response") or data.get("reason")
     reason = str(reason_val) if isinstance(reason_val, str) and reason_val else None
+    raw_status = str(data.get("status", "pending")).strip() or "pending"
+    status = _map_paystack_status(raw_status)
     return PaymentResult(
         provider=provider,
         reference_id=reference_id,
-        status=_map_paystack_status(str(data.get("status", "pending"))),
+        status=status,
         amount=amount,
         currency=data.get("currency"),
         provider_transaction_id=tx_id,
         reason=reason,
+        raw_status=raw_status,
+        source=source,
+        finality=_paystack_finality(raw_status, status, source),
+        supports_status_polling=True,
         raw=res,
+    )
+
+
+_PAYSTACK_EVENT_STATUS_MAP: dict[str, NormalizedStatus] = {
+    "charge.success": NormalizedStatus.SUCCEEDED,
+    "charge.failed": NormalizedStatus.FAILED,
+    "transfer.success": NormalizedStatus.SUCCEEDED,
+    "transfer.failed": NormalizedStatus.FAILED,
+    "transfer.reversed": NormalizedStatus.REVERSED,
+    "refund.processed": NormalizedStatus.REVERSED,
+    "refund.succeeded": NormalizedStatus.REVERSED,
+}
+
+
+def parse_paystack_webhook(
+    payload: dict[str, Any], *, reference_id: str | None = None
+) -> PaymentResult:
+    """Parse a Paystack webhook event payload into a normalized ``PaymentResult``."""
+    if not isinstance(payload, dict):
+        raise WebhookVerificationError("Paystack webhook payload must be a JSON object")
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise WebhookVerificationError("Paystack webhook payload missing 'data' object")
+    event = str(payload.get("event") or "").strip().lower()
+    raw_data_status = str(data.get("status") or "").strip()
+
+    if event in ("transfer.reversed", "refund.processed", "refund.succeeded") or (
+        event.startswith("refund.")
+        and raw_data_status.lower() in ("processed", "success", "succeeded", "reversed")
+    ):
+        status = NormalizedStatus.REVERSED
+        raw_status = raw_data_status or event
+    elif raw_data_status:
+        status = _map_paystack_status(raw_data_status)
+        raw_status = raw_data_status
+    elif event in _PAYSTACK_EVENT_STATUS_MAP:
+        status = _PAYSTACK_EVENT_STATUS_MAP[event]
+        raw_status = event
+    else:
+        raise WebhookVerificationError(
+            "Paystack webhook payload missing recognizable status or event"
+        )
+
+    raw_ref = (
+        reference_id
+        or data.get("reference")
+        or data.get("transaction_reference")
+        or data.get("transfer_code")
+        or (str(data["id"]) if data.get("id") is not None else None)
+    )
+    resolved_ref = str(raw_ref).strip() if raw_ref is not None else ""
+    if not resolved_ref:
+        raise WebhookVerificationError(
+            "Paystack webhook payload is missing a transaction reference"
+        )
+
+    amount = (
+        _from_minor_units(data["amount"]) if data.get("amount") is not None else None
+    )
+    tx_id = str(data["id"]) if data.get("id") is not None else None
+    currency_val = data.get("currency")
+    currency = (
+        str(currency_val).strip().upper()
+        if isinstance(currency_val, str) and currency_val.strip()
+        else None
+    )
+    reason_val = data.get("gateway_response") or data.get("reason")
+    reason = str(reason_val) if isinstance(reason_val, str) and reason_val else None
+
+    return PaymentResult(
+        provider="paystack",
+        reference_id=resolved_ref,
+        status=status,
+        amount=amount,
+        currency=currency,
+        provider_transaction_id=tx_id,
+        reason=reason,
+        raw_status=raw_status,
+        source=ObservationSource.WEBHOOK,
+        finality=_paystack_finality(raw_status, status, ObservationSource.WEBHOOK),
+        supports_status_polling=True,
+        raw=payload,
     )
 
 
@@ -898,6 +1006,10 @@ class PaystackProvider:
             currency=request.currency,
             external_id=request.external_id or None,
             checkout_url=data.get("authorization_url"),
+            raw_status="initialized",
+            source=ObservationSource.INITIATION,
+            finality=StatusFinality.NON_FINAL,
+            supports_status_polling=True,
             raw=res,
         )
 
@@ -912,13 +1024,21 @@ class PaystackProvider:
             reason=request.payer_message or "Payout",
         )
         data = _unwrap_paystack_data(res)
+        raw_status = str(data.get("status", "pending")).strip() or "pending"
+        status = _map_paystack_status(raw_status)
         return PaymentResult(
             provider=self.name,
             reference_id=_resolve_paystack_ref(data, ref),
-            status=_map_paystack_status(str(data.get("status", "pending"))),
+            status=status,
             amount=request.amount,
             currency=request.currency,
             external_id=request.external_id or None,
+            raw_status=raw_status,
+            source=ObservationSource.INITIATION,
+            finality=_paystack_finality(
+                raw_status, status, ObservationSource.INITIATION
+            ),
+            supports_status_polling=True,
             raw=res,
         )
 
@@ -995,6 +1115,10 @@ class AsyncPaystackProvider:
             currency=request.currency,
             external_id=request.external_id or None,
             checkout_url=data.get("authorization_url"),
+            raw_status="initialized",
+            source=ObservationSource.INITIATION,
+            finality=StatusFinality.NON_FINAL,
+            supports_status_polling=True,
             raw=res,
         )
 
@@ -1009,13 +1133,21 @@ class AsyncPaystackProvider:
             reason=request.payer_message or "Payout",
         )
         data = _unwrap_paystack_data(res)
+        raw_status = str(data.get("status", "pending")).strip() or "pending"
+        status = _map_paystack_status(raw_status)
         return PaymentResult(
             provider=self.name,
             reference_id=_resolve_paystack_ref(data, ref),
-            status=_map_paystack_status(str(data.get("status", "pending"))),
+            status=status,
             amount=request.amount,
             currency=request.currency,
             external_id=request.external_id or None,
+            raw_status=raw_status,
+            source=ObservationSource.INITIATION,
+            finality=_paystack_finality(
+                raw_status, status, ObservationSource.INITIATION
+            ),
+            supports_status_polling=True,
             raw=res,
         )
 

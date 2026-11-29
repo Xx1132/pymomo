@@ -908,6 +908,14 @@ def _is_result_pending(result: Any) -> bool:
     return _extract_status_str(result) == "PENDING"
 
 
+def _should_continue_polling(result: Any, *, wait_for_final: bool) -> bool:
+    """Determine whether polling should continue for a transaction snapshot."""
+    if wait_for_final and hasattr(result, "should_requery"):
+        attr = result.should_requery
+        return bool(attr() if callable(attr) else attr)
+    return _is_result_pending(result)
+
+
 def _raise_if_result_failed(result: Any, *, reference_id: str | None = None) -> None:
     """Raise TransactionFailedError when a settled result represents a failure."""
     from py_momo_sdk.exceptions import TransactionFailedError
@@ -956,8 +964,9 @@ def wait_for_settlement(
     sleep_fn: Any = None,
     raise_on_failed: bool = False,
     reference_id: str | None = None,
+    wait_for_final: bool = False,
 ) -> Any:
-    """Poll ``poll_fn`` until a transaction leaves the pending state.
+    """Poll ``poll_fn`` until a transaction leaves the pending (or provisional) state.
 
     Args:
         poll_fn: Zero-argument callable returning an object or dict with
@@ -971,13 +980,18 @@ def wait_for_settlement(
             settled result has failed status.
         reference_id: Optional transaction reference ID attached to raised
             ``TransactionFailedError`` or timeout ``PyMomoSDKError`` instances.
+        wait_for_final: When ``True`` and the polled object exposes
+            ``should_requery()`` (such as ``PaymentResult``), keep polling while
+            ``should_requery()`` is ``True`` so provisional failures or expiries
+            are re-queried until final settlement (while stopping immediately on
+            webhook-only flows where ``supports_status_polling`` is ``False``).
 
     Returns:
         The settled status object.
 
     Raises:
         PyMomoSDKError: If ``timeout`` expires while the transaction is still
-            pending.
+            pending or provisional.
         TransactionFailedError: If ``raise_on_failed=True`` and the transaction
             settled to a failed state.
     """
@@ -994,7 +1008,7 @@ def wait_for_settlement(
 
     while True:
         result = poll_fn()
-        if not _is_result_pending(result):
+        if not _should_continue_polling(result, wait_for_final=wait_for_final):
             if raise_on_failed:
                 _raise_if_result_failed(result, reference_id=reference_id)
             return result
@@ -1019,8 +1033,9 @@ async def async_wait_for_settlement(
     sleep_fn: Any = None,
     raise_on_failed: bool = False,
     reference_id: str | None = None,
+    wait_for_final: bool = False,
 ) -> Any:
-    """Asynchronously poll ``poll_fn`` until a transaction leaves pending state."""
+    """Asynchronously poll ``poll_fn`` until a transaction leaves pending (or provisional) state."""
     import asyncio
     import time
 
@@ -1035,7 +1050,7 @@ async def async_wait_for_settlement(
 
     while True:
         result = await poll_fn()
-        if not _is_result_pending(result):
+        if not _should_continue_polling(result, wait_for_final=wait_for_final):
             if raise_on_failed:
                 _raise_if_result_failed(result, reference_id=reference_id)
             return result

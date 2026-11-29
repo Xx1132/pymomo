@@ -1,20 +1,24 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from py_momo_sdk._async.client import AsyncPyMomoSDK
 from py_momo_sdk.client import PyMomoSDK
+from py_momo_sdk.exceptions import WebhookVerificationError
 from py_momo_sdk.models import TransactionResult, TransactionStatus
 from py_momo_sdk.providers.models import (
     BalanceResult,
     DisbursementRequest,
     NormalizedStatus,
+    ObservationSource,
     PaymentRequest,
     PaymentResult,
     ProviderCapabilities,
+    StatusFinality,
     validate_operation_kind,
 )
 from py_momo_sdk.utils import generate_reference_id
+from py_momo_sdk.webhooks import WebhookHandler
 
 if TYPE_CHECKING:
     from typing_extensions import Self
@@ -24,6 +28,15 @@ _MTN_STATUS_MAP = {
     TransactionStatus.successful: NormalizedStatus.SUCCEEDED,
     TransactionStatus.failed: NormalizedStatus.FAILED,
 }
+
+_MTN_PROVISIONAL_FAILURE_REASONS = frozenset(
+    {
+        "INTERNAL_PROCESSING_ERROR",
+        "RESOURCE_TEMPORARILY_UNAVAILABLE",
+        "SERVICE_UNAVAILABLE",
+        "TIMEOUT",
+    }
+)
 
 _MTN_CAPABILITIES = ProviderCapabilities(
     provider_id="mtn_momo",
@@ -49,17 +62,72 @@ _MTN_CAPABILITIES = ProviderCapabilities(
 )
 
 
-def _map_mtn_result(reference_id: str, result: TransactionResult) -> PaymentResult:
+def _mtn_finality(
+    status: NormalizedStatus,
+    reason: str | None,
+    source: ObservationSource,
+) -> StatusFinality:
+    if status in (NormalizedStatus.INITIATED, NormalizedStatus.PENDING):
+        return StatusFinality.NON_FINAL
+    if (
+        status == NormalizedStatus.FAILED
+        and source != ObservationSource.WEBHOOK
+        and reason is not None
+        and reason.strip().upper() in _MTN_PROVISIONAL_FAILURE_REASONS
+    ):
+        return StatusFinality.PROVISIONAL
+    return StatusFinality.FINAL
+
+
+def _map_mtn_result(
+    reference_id: str,
+    result: TransactionResult,
+    *,
+    source: ObservationSource = ObservationSource.POLL,
+    raw_override: dict[str, Any] | None = None,
+) -> PaymentResult:
+    status = _MTN_STATUS_MAP[result.status]
     return PaymentResult(
         provider="mtn_momo",
         reference_id=reference_id,
-        status=_MTN_STATUS_MAP[result.status],
+        status=status,
         amount=result.amount,
         currency=result.currency,
         provider_transaction_id=result.financial_transaction_id,
         external_id=result.external_id,
         reason=result.reason,
-        raw=result.model_dump(mode="json"),
+        raw_status=result.status.value,
+        source=source,
+        finality=_mtn_finality(status, result.reason, source),
+        supports_status_polling=True,
+        raw=(
+            raw_override if raw_override is not None else result.model_dump(mode="json")
+        ),
+    )
+
+
+def parse_mtn_webhook(
+    payload: dict[str, Any], *, reference_id: str | None = None
+) -> PaymentResult:
+    """Parse an MTN MoMo webhook callback payload into a normalized ``PaymentResult``."""
+    tx = WebhookHandler.parse_transaction_notification(payload)
+    raw_ref = (
+        reference_id
+        or payload.get("referenceId")
+        or payload.get("reference_id")
+        or tx.external_id
+        or tx.financial_transaction_id
+    )
+    resolved_ref = str(raw_ref).strip() if raw_ref is not None else ""
+    if not resolved_ref:
+        raise WebhookVerificationError(
+            "MTN webhook payload is missing a transaction identifier"
+        )
+    return _map_mtn_result(
+        resolved_ref,
+        tx,
+        source=ObservationSource.WEBHOOK,
+        raw_override=payload,
     )
 
 
@@ -97,6 +165,10 @@ class MtnMomoProvider:
             amount=request.amount,
             currency=request.currency,
             external_id=ext_id,
+            raw_status="PENDING",
+            source=ObservationSource.INITIATION,
+            finality=StatusFinality.NON_FINAL,
+            supports_status_polling=True,
         )
 
     def disburse(self, request: DisbursementRequest) -> PaymentResult:
@@ -119,6 +191,10 @@ class MtnMomoProvider:
             amount=request.amount,
             currency=request.currency,
             external_id=ext_id,
+            raw_status="PENDING",
+            source=ObservationSource.INITIATION,
+            finality=StatusFinality.NON_FINAL,
+            supports_status_polling=True,
         )
 
     def get_status(
@@ -196,6 +272,10 @@ class AsyncMtnMomoProvider:
             amount=request.amount,
             currency=request.currency,
             external_id=ext_id,
+            raw_status="PENDING",
+            source=ObservationSource.INITIATION,
+            finality=StatusFinality.NON_FINAL,
+            supports_status_polling=True,
         )
 
     async def disburse(self, request: DisbursementRequest) -> PaymentResult:
@@ -218,6 +298,10 @@ class AsyncMtnMomoProvider:
             amount=request.amount,
             currency=request.currency,
             external_id=ext_id,
+            raw_status="PENDING",
+            source=ObservationSource.INITIATION,
+            finality=StatusFinality.NON_FINAL,
+            supports_status_polling=True,
         )
 
     async def get_status(

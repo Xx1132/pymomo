@@ -96,6 +96,97 @@ with PaymentRouter(
     print(failover_res.raw.get("prior_failed_attempts"))
 ```
 
+## Status finality, re-querying, and late-settlement reconciliation
+
+`py_momo_sdk` stays strictly stateless (no database or ledger inside the library), while giving applications explicit finality and provenance metadata on every `PaymentResult`:
+
+- `status`: canonical `NormalizedStatus` (`INITIATED`, `PENDING`, `SUCCEEDED`, `FAILED`, `EXPIRED`, `REVERSED`).
+- `raw_status`: original provider status or result code preserved alongside the normalized enum.
+- `source`: `ObservationSource` (`INITIATION`, `POLL`, `WEBHOOK`).
+- `finality`: `StatusFinality` (`NON_FINAL`, `PROVISIONAL`, `FINAL`).
+- `supports_status_polling`: `False` for webhook-only flows such as M-Pesa B2C disbursements.
+- Helpers: `is_final()`, `can_still_change()`, `should_requery()` (`can_still_change() and supports_status_polling`), and `is_reversed()`.
+
+### Per-rail finality and re-query behavior
+
+| Rail | Non-final (`NON_FINAL`) | Provisional (`PROVISIONAL`) | Final (`FINAL`) | Re-query (`should_requery()`) |
+| --- | --- | --- | --- | --- |
+| MTN MoMo | Initiation, `PENDING` | Transient server failure reasons on poll (`INTERNAL_PROCESSING_ERROR`, `TIMEOUT`, `SERVICE_UNAVAILABLE`) | `SUCCESSFUL`, definitive `FAILED`, confirmed webhooks | `True` while non-final or provisional |
+| Airtel Money | Initiation, `TIP`, `PENDING`, `INITIATED`, `02`, `TA`, `AMBIGUOUS` | `EXPIRED`/`TE` on poll, unrecognized carrier codes, envelope errors without terminal tx status | `TS`/`SUCCESS`/`SUCCESSFUL`, `TR`/`REVERSED`, definitive `TF`/`FAILED` | `True` while non-final or provisional |
+| M-Pesa (Daraja) | STK Push initiation, STK query `500.001.1001` / blank `ResultCode`, B2C initiation | Transient/unconfirmed STK query `ResultCode`s on poll (e.g. `1037`, `17`, `1001`) | `ResultCode == "0"`, definitive STK rejections (`1`, `1032`, `2001`), STK & B2C webhooks | `True` for STK polls; **`False` for B2C** (await `ResultURL` webhook) |
+| Wave | Initiation, `processing` | `checkout_status == "expired"` on poll (late payment can still win) | `succeeded`, `reversed`, `failed`, confirmed webhooks | `True` while non-final or provisional |
+| Paystack | Initiation, `pending`, `ongoing`, `queued`, `otp` | `abandoned` (`NormalizedStatus.EXPIRED`) | `success`, `reversed`, `failed`, `rejected`, `blocked` | `True` while non-final or provisional |
+| Flutterwave | Initiation, `pending`, `new` | N/A | `successful`, `completed`, `reversed`, `failed`, `cancelled` | `True` while non-final |
+| Orange Money | Initiation, `INITIATED`, `PENDING` | `EXPIRED` on poll | `SUCCESS`, `FAILED`, `CANCELLED`, confirmed webhooks | `True` while non-final or provisional |
+
+### Reconciling late settlements and cross-rail failover
+
+Use `reconcile_status(previous, incoming)` to classify updates on the same rail without coupling the SDK to a database, and `reconcile_multi_rail(primary, prior_attempts)` when reconciling `allow_ambiguous_write_fallback=True` failover attempts:
+
+```python
+from py_momo_sdk import (
+    NormalizedStatus,
+    ObservationSource,
+    PaymentResult,
+    StatusFinality,
+    TransitionKind,
+    parse_webhook,
+    reconcile_multi_rail,
+    reconcile_status,
+)
+
+# Example 1: Rail reported a provisional failure on poll, then settled via webhook
+polled_failed = PaymentResult(
+    provider="mpesa",
+    reference_id="ws_CO_191220191020363925",
+    status=NormalizedStatus.FAILED,
+    raw_status="1037",
+    source=ObservationSource.POLL,
+    finality=StatusFinality.PROVISIONAL,
+)
+assert polled_failed.can_still_change() is True
+assert polled_failed.should_requery() is True
+
+settled_webhook = parse_webhook(
+    "mpesa",
+    {
+        "Body": {
+            "stkCallback": {
+                "MerchantRequestID": "29115-34620561-1",
+                "CheckoutRequestID": "ws_CO_191220191020363925",
+                "ResultCode": 0,
+                "ResultDesc": "The service request is processed successfully.",
+            }
+        }
+    },
+)
+transition = reconcile_status(polled_failed, settled_webhook)
+assert transition.transition == TransitionKind.LATE_SETTLEMENT
+assert transition.effective_status == NormalizedStatus.SUCCEEDED
+assert transition.requires_reconciliation is True
+
+# Example 2: Cross-rail failover where both the prior failed rail and fallback settled
+rail1_late = PaymentResult(
+    provider="mtn_momo",
+    reference_id="ref-rail-1",
+    status=NormalizedStatus.SUCCEEDED,
+    source=ObservationSource.WEBHOOK,
+    finality=StatusFinality.FINAL,
+)
+rail2_primary = PaymentResult(
+    provider="airtel_money",
+    reference_id="ref-rail-2",
+    status=NormalizedStatus.SUCCEEDED,
+    source=ObservationSource.POLL,
+    finality=StatusFinality.FINAL,
+)
+multi = reconcile_multi_rail(rail2_primary, [rail1_late])
+assert multi.has_double_settlement is True
+assert multi.requires_reconciliation is True
+```
+
+Pass `wait_for_final=True` to `wait_for_settlement()` or `async_wait_for_settlement()` to keep polling across provisional states (while stopping immediately on webhook-only flows where `supports_status_polling` is `False`).
+
 ## Provider-specific options and standalone clients
 
 ### Wave
