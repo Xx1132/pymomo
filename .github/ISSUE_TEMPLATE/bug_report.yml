@@ -1,0 +1,117 @@
+name: Bug report
+description: Report a reproducible bug or unexpected behavior in Py MoMo SDK
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue. Never include live API keys, subscription keys, secrets, PINs, webhook secrets, or real subscriber MSISDNs in public issues.
+
+        For suspected security vulnerabilities, do not open a public issue. Use GitHub private vulnerability reporting under the **Security** tab or see `SECURITY.md`.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected provider or component
+      description: Select the payment rail or SDK module where the bug occurs.
+      options:
+        - MTN MoMo
+        - Airtel Money
+        - Wave
+        - Safaricom M-Pesa (Daraja)
+        - Paystack
+        - Flutterwave
+        - Orange Money
+        - PaymentRouter and status reconciliation
+        - Webhooks and framework helpers
+        - CLI (py-momo-sdk)
+        - Local mock server
+        - Core HTTP, auth, or config
+        - Documentation
+    validations:
+      required: true
+
+  - type: input
+    id: sdk_version
+    attributes:
+      label: Package version
+      description: Output of `python -c "import py_momo_sdk; print(py_momo_sdk.__version__)"`.
+      placeholder: "1.3.3"
+    validations:
+      required: true
+
+  - type: input
+    id: python_version
+    attributes:
+      label: Python version
+      description: Output of `python --version`.
+      placeholder: "3.12.8"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: client_mode
+    attributes:
+      label: Client mode
+      options:
+        - Synchronous
+        - Asynchronous
+        - Both
+        - CLI or standalone helper
+    validations:
+      required: true
+
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Target environment
+      options:
+        - Sandbox
+        - Production
+        - Local mock server or unit tests
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem description
+      description: Describe the bug clearly, including what happened versus what you expected.
+      placeholder: "Describe the unexpected behavior and expected outcome."
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproducible example
+      description: Provide redacted Python code or HTTP mock payload needed to reproduce the issue.
+      render: python
+      placeholder: |
+        from py_momo_sdk import PaymentRequest
+
+        # Redacted snippet reproducing the issue
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output or redacted traceback
+      description: Paste relevant exception messages or tracebacks with all secrets and MSISDNs removed.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission checklist
+      options:
+        - label: I searched existing open and closed issues to confirm this is not a duplicate.
+          required: true
+        - label: I redacted all API keys, subscription keys, tokens, PINs, webhook secrets, and real phone numbers.
+          required: true
+        - label: This is not a security vulnerability (security reports go through the Security tab).
+          required: true

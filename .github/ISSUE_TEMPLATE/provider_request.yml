@@ -1,0 +1,53 @@
+name: New payment provider request
+description: Request a new African mobile money rail or payment gateway integration
+title: "feat(providers): support "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form to request a built-in provider adapter for a mobile money operator or payment gateway. External providers can also be integrated via the `py_momo_sdk.providers` plugin entry-point group.
+
+  - type: input
+    id: provider_name
+    attributes:
+      label: Provider name
+      placeholder: "Moov Money, Tigo Pesa, Pesapal, or similar"
+    validations:
+      required: true
+
+  - type: input
+    id: markets
+    attributes:
+      label: Target countries and ISO currencies
+      placeholder: "Benin (XOF), Togo (XOF), Tanzania (TZS)"
+    validations:
+      required: true
+
+  - type: input
+    id: docs_url
+    attributes:
+      label: Official API documentation URL
+      placeholder: "https://developer.example.com/docs"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: capabilities
+    attributes:
+      label: Required capabilities
+      options:
+        - label: Collections (request to pay, STK push, or hosted checkout)
+        - label: Disbursements (payouts or transfers)
+        - label: Transaction status polling
+        - label: Webhook signature verification and payload parsing
+        - label: Account balance queries
+        - label: Refunds or reversals
+
+  - type: textarea
+    id: auth_and_webhooks
+    attributes:
+      label: Authentication, idempotency, and webhook details
+      description: Summarize the OAuth or API-key scheme, reference ID format constraints, status codes, and webhook signing format.
+    validations:
+      required: true

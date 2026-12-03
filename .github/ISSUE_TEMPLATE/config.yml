@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability report
+    url: https://github.com/wkambale/pymomo/security/advisories/new
+    about: Report suspected security vulnerabilities privately instead of opening a public issue.
+  - name: Documentation
+    url: https://wkambale.github.io/pymomo/
+    about: Read installation guides, multi-provider routing examples, webhook verification, and API references.

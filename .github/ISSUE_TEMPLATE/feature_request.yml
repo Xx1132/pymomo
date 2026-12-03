@@ -1,0 +1,49 @@
+name: Feature request
+description: Propose a new capability, API improvement, or documentation enhancement
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Py MoMo SDK is intentionally stateless (no database, disk persistence, or global state), strictly typed with Pydantic v2 and `mypy --strict`, and maintains synchronous and asynchronous parity across all public clients.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Select the primary area this enhancement targets.
+      options:
+        - PaymentRouter and status reconciliation
+        - Existing provider adapter
+        - Webhooks and framework helpers
+        - CLI (py-momo-sdk)
+        - Local mock server
+        - Core HTTP, auth, telemetry, or config
+        - Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: Describe the real-world payment or developer workflow gap this proposal addresses.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API or design
+      description: Outline the proposed public interface, sync and async behavior, models, or configuration fields.
+    validations:
+      required: true
+
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Backward compatibility and alternatives considered
+      description: Note whether this is backward-compatible with existing callers and any alternative designs considered.
+    validations:
+      required: false

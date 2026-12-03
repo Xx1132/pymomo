@@ -56,3 +56,7 @@ pytest --cov=py_momo_sdk --cov-report=term-missing
 ```
 
 The coverage threshold is **90%** minimum.
+
+## Code of conduct
+
+Participation in this repository is governed by the [Code of Conduct](https://github.com/wkambale/pymomo/blob/main/CODE_OF_CONDUCT.md). Report unacceptable behavior to `info@aiforuganda.org`.
