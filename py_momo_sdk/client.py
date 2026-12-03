@@ -13,6 +13,7 @@ from py_momo_sdk.products.collection import Collection
 from py_momo_sdk.products.disbursement import Disbursement
 from py_momo_sdk.products.remittance import Remittance
 from py_momo_sdk.sandbox import SandboxProvisioner
+from py_momo_sdk.tls import TlsConfig
 
 if TYPE_CHECKING:
     from typing_extensions import Self
@@ -44,6 +45,7 @@ class PyMomoSDK:
         client: httpx.Client | None = None,
         limits: httpx.Limits | None = None,
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        tls: TlsConfig | None = None,
     ) -> None:
         self._config = config
         self._token_cache = TokenCache()
@@ -59,6 +61,7 @@ class PyMomoSDK:
             limits=limits,
             telemetry=config.telemetry,
             provider_name="MTN MoMo",
+            tls=tls,
         )
         self._init_lock = threading.Lock()
         self._collection: Collection | None = None

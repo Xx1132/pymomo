@@ -51,6 +51,7 @@ from py_momo_sdk import (
     PyMomoSDK,
     PyMomoSDKConfig,
     SandboxProvisioner,
+    TlsConfig,
     WaveClient,
     WaveConfig,
     WaveProvider,
@@ -493,6 +494,15 @@ def test_config_repr_and_exception_body_secret_redaction_invariants() -> None:
                 merchant_key="SENTINEL_OM_MKEY",
             ),
             ("SENTINEL_OM_CID", "SENTINEL_OM_CSEC", "SENTINEL_OM_MKEY"),
+        ),
+        (
+            TlsConfig(
+                ca_bundle="/etc/ssl/sentinel-ca.pem",
+                client_cert="/etc/ssl/sentinel-cert.pem",
+                client_key="/etc/ssl/SENTINEL_TLS_KEY.pem",
+                client_key_password="SENTINEL_TLS_KEY_PASSWORD",
+            ),
+            ("/etc/ssl/SENTINEL_TLS_KEY.pem", "SENTINEL_TLS_KEY_PASSWORD"),
         ),
     ]
 

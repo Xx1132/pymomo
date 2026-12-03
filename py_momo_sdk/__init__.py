@@ -142,6 +142,12 @@ from py_momo_sdk.telemetry import (
     TelemetryHook,
     WebhookTelemetryEvent,
 )
+from py_momo_sdk.tls import (
+    TlsConfig,
+    TlsSecurityInfo,
+    build_ssl_context,
+    get_tls_security_info,
+)
 from py_momo_sdk.utils import (
     async_wait_for_settlement,
     detect_carrier_from_msisdn,
@@ -247,6 +253,8 @@ __all__ = [
     "StatusFinality",
     "StatusTransition",
     "TelemetryHook",
+    "TlsConfig",
+    "TlsSecurityInfo",
     "TokenCache",
     "TokenResponse",
     "TransactionFailedError",
@@ -262,11 +270,13 @@ __all__ = [
     "WebhookVerificationError",
     "__version__",
     "async_wait_for_settlement",
+    "build_ssl_context",
     "create_asgi_webhook_verifier",
     "create_mock_server",
     "detect_carrier_from_msisdn",
     "encrypt_airtel_pin",
     "encrypt_mpesa_security_credential",
+    "get_tls_security_info",
     "parse_airtel_webhook",
     "parse_flutterwave_webhook",
     "parse_mpesa_b2c_callback",

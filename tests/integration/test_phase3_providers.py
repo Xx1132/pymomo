@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 
@@ -435,7 +436,7 @@ def test_provider_config_and_input_validation_rules() -> None:
         short_code="174379",
         passkey="pk",
         environment="production",
-        security_credential="cred",
+        security_credential=base64.b64encode(b"x" * 256).decode("ascii"),
         callback_url="https://callback.example.test/mpesa",
     )
     assert prod_mpesa.initiator_name is None
@@ -562,7 +563,7 @@ async def test_async_provider_input_validation_rules() -> None:
         short_code="174379",
         passkey="pk",
         environment="production",
-        security_credential="cred",
+        security_credential=base64.b64encode(b"x" * 256).decode("ascii"),
         callback_url="https://callback.example.test/mpesa",
     )
     async with AsyncMpesaClient(prod_mpesa) as mp_client:

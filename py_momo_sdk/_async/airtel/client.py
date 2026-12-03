@@ -29,6 +29,7 @@ from py_momo_sdk.http import (
     parse_model,
 )
 from py_momo_sdk.telemetry import RequestTelemetryEvent, TelemetryHook
+from py_momo_sdk.tls import TlsConfig, build_ssl_context
 from py_momo_sdk.utils import (
     encode_path_segment,
     validate_base_url,
@@ -53,6 +54,7 @@ class AsyncAirtelClient:
         client: httpx.AsyncClient | None = None,
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         telemetry: TelemetryHook | None = None,
+        tls: TlsConfig | None = None,
     ) -> None:
         self._config = config
         if (
@@ -88,6 +90,7 @@ class AsyncAirtelClient:
                 base_url=base_url,
                 timeout=config.timeout,
                 follow_redirects=False,
+                verify=build_ssl_context(tls),
             )
         self._collection: AsyncAirtelCollection | None = None
         self._disbursement: AsyncAirtelDisbursement | None = None

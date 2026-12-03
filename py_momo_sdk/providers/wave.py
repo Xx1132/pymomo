@@ -35,6 +35,7 @@ from py_momo_sdk.providers.models import (
     validate_operation_kind,
 )
 from py_momo_sdk.telemetry import TelemetryHook
+from py_momo_sdk.tls import TlsConfig
 from py_momo_sdk.utils import (
     encode_path_segment,
     generate_reference_id,
@@ -299,6 +300,7 @@ class WaveClient:
         client: httpx.Client | None = None,
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         telemetry: TelemetryHook | None = None,
+        tls: TlsConfig | None = None,
     ) -> None:
         self._config = config
         self._http = HttpClient(
@@ -311,6 +313,7 @@ class WaveClient:
             telemetry=telemetry if telemetry is not None else config.telemetry,
             provider_name="Wave",
             allow_localhost=config.allow_localhost,
+            tls=tls,
         )
 
     def _headers(self, *, idempotency_key: str | None = None) -> dict[str, str]:
@@ -580,6 +583,7 @@ class AsyncWaveClient:
         client: httpx.AsyncClient | None = None,
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         telemetry: TelemetryHook | None = None,
+        tls: TlsConfig | None = None,
     ) -> None:
         self._config = config
         self._http = AsyncHttpClient(
@@ -592,6 +596,7 @@ class AsyncWaveClient:
             telemetry=telemetry if telemetry is not None else config.telemetry,
             provider_name="Wave",
             allow_localhost=config.allow_localhost,
+            tls=tls,
         )
 
     def _headers(self, *, idempotency_key: str | None = None) -> dict[str, str]:

@@ -14,6 +14,7 @@ from py_momo_sdk.auth import TokenCache
 from py_momo_sdk.config import PyMomoSDKConfig
 from py_momo_sdk.exceptions import MissingCredentialsError, PyMomoSDKError
 from py_momo_sdk.http import DEFAULT_MAX_RESPONSE_BYTES
+from py_momo_sdk.tls import TlsConfig
 
 if TYPE_CHECKING:
     from typing_extensions import Self
@@ -36,6 +37,7 @@ class AsyncPyMomoSDK:
         client: httpx.AsyncClient | None = None,
         limits: httpx.Limits | None = None,
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        tls: TlsConfig | None = None,
     ) -> None:
         self._config = config
         self._token_cache = TokenCache()
@@ -51,6 +53,7 @@ class AsyncPyMomoSDK:
             limits=limits,
             telemetry=config.telemetry,
             provider_name="MTN MoMo",
+            tls=tls,
         )
         self._init_lock = threading.Lock()
         self._collection: Collection | None = None

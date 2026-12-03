@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import importlib
 import threading
 import weakref
@@ -33,6 +34,7 @@ from py_momo_sdk.providers.models import (
     validate_operation_kind,
 )
 from py_momo_sdk.telemetry import TelemetryHook
+from py_momo_sdk.tls import TlsConfig
 from py_momo_sdk.utils import (
     build_basic_auth_header,
     generate_reference_id,
@@ -150,6 +152,23 @@ def _validate_transaction_desc(transaction_desc: str) -> str:
             f"transaction_desc must not exceed {_MAX_MPESA_TRANSACTION_DESC_LEN} characters"
         )
     return cleaned
+
+
+def _validate_encrypted_security_credential(credential: str) -> None:
+    """Verify that a production M-Pesa SecurityCredential is RSA-encrypted Base64 ciphertext."""
+    stripped = credential.strip()
+    try:
+        decoded = base64.b64decode(stripped, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError(
+            "M-Pesa production requires an RSA-encrypted Base64 security_credential; "
+            "use encrypt_mpesa_security_credential() rather than a plaintext password"
+        ) from exc
+    if len(decoded) < 64:
+        raise ValueError(
+            "M-Pesa production security_credential ciphertext is too short; "
+            "expected RSA-encrypted Base64 ciphertext"
+        )
 
 
 def encrypt_mpesa_security_credential(
@@ -413,6 +432,8 @@ class MpesaConfig:
             validate_header_value(
                 self.security_credential, field_name="security_credential"
             )
+            if self.environment == "production":
+                _validate_encrypted_security_credential(self.security_credential)
         self.timeout = validate_timeout(self.timeout)
         self.max_retries = validate_max_retries(self.max_retries)
         self.retry_backoff = validate_retry_backoff(self.retry_backoff)
@@ -512,6 +533,7 @@ class MpesaClient:
         client: httpx.Client | None = None,
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         telemetry: TelemetryHook | None = None,
+        tls: TlsConfig | None = None,
     ) -> None:
         self._config = config
         self._cache = TokenCache()
@@ -526,6 +548,7 @@ class MpesaClient:
             telemetry=telemetry if telemetry is not None else config.telemetry,
             provider_name="M-Pesa",
             allow_localhost=(config.environment == "sandbox"),
+            tls=tls,
         )
 
     def _get_token(self) -> str:
@@ -919,6 +942,7 @@ class AsyncMpesaClient:
         client: httpx.AsyncClient | None = None,
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         telemetry: TelemetryHook | None = None,
+        tls: TlsConfig | None = None,
     ) -> None:
         self._config = config
         self._cache = TokenCache()
@@ -936,6 +960,7 @@ class AsyncMpesaClient:
             telemetry=telemetry if telemetry is not None else config.telemetry,
             provider_name="M-Pesa",
             allow_localhost=(config.environment == "sandbox"),
+            tls=tls,
         )
 
     def _get_token_lock(self) -> asyncio.Lock:

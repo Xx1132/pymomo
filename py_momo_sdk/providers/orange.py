@@ -35,6 +35,7 @@ from py_momo_sdk.providers.models import (
     validate_operation_kind,
 )
 from py_momo_sdk.telemetry import TelemetryHook
+from py_momo_sdk.tls import TlsConfig
 from py_momo_sdk.utils import (
     build_basic_auth_header,
     validate_amount,
@@ -436,6 +437,7 @@ class OrangeMoneyClient:
         context_store: (
             OrangePaymentContextStore | _LegacyOrangeContextStore | None
         ) = None,
+        tls: TlsConfig | None = None,
     ) -> None:
         self._config = config
         self._cache = TokenCache()
@@ -457,6 +459,7 @@ class OrangeMoneyClient:
             telemetry=telemetry if telemetry is not None else config.telemetry,
             provider_name="Orange Money",
             allow_localhost=config.allow_localhost,
+            tls=tls,
         )
 
     def _record_payment_context(
@@ -705,6 +708,7 @@ class AsyncOrangeMoneyClient:
         context_store: (
             OrangePaymentContextStore | _LegacyOrangeContextStore | None
         ) = None,
+        tls: TlsConfig | None = None,
     ) -> None:
         self._config = config
         self._cache = TokenCache()
@@ -729,6 +733,7 @@ class AsyncOrangeMoneyClient:
             telemetry=telemetry if telemetry is not None else config.telemetry,
             provider_name="Orange Money",
             allow_localhost=config.allow_localhost,
+            tls=tls,
         )
 
     def _get_token_lock(self) -> asyncio.Lock:

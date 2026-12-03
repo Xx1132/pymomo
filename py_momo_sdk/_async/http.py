@@ -25,6 +25,7 @@ from py_momo_sdk.http import (
     _sanitize_telemetry_path,
 )
 from py_momo_sdk.telemetry import RequestTelemetryEvent, TelemetryHook
+from py_momo_sdk.tls import TlsConfig, build_ssl_context
 from py_momo_sdk.utils import (
     validate_base_url,
     validate_matching_origin,
@@ -56,6 +57,7 @@ class AsyncHttpClient:
         telemetry: TelemetryHook | None = None,
         provider_name: str | None = None,
         allow_localhost: bool = True,
+        tls: TlsConfig | None = None,
     ) -> None:
         validated_url = validate_base_url(base_url, allow_localhost=allow_localhost)
         validated_timeout: float | httpx.Timeout = (
@@ -85,6 +87,7 @@ class AsyncHttpClient:
                 "base_url": validated_url,
                 "timeout": validated_timeout,
                 "follow_redirects": False,
+                "verify": build_ssl_context(tls),
             }
             if limits is not None:
                 client_kwargs["limits"] = limits

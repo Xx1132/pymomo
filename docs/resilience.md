@@ -35,6 +35,24 @@ with PyMomoSDK(config, max_response_bytes=524_288) as client:
     print(balance.available_balance)
 ```
 
+## Transport security, mTLS, and post-quantum TLS readiness
+
+Every SDK HTTP client builds a hardened `ssl.SSLContext` via `build_ssl_context()` enforcing TLS 1.2 minimum (or strict TLS 1.3), strict certificate and hostname verification, `OP_NO_COMPRESSION`, and forward-secret AEAD ciphers for TLS 1.2 while preserving TLS 1.3 suites such as `TLS_AES_256_GCM_SHA384`.
+
+Pass `TlsConfig` to enforce TLS 1.3 or configure mTLS client certificates for enterprise gateway endpoints, and call `get_tls_security_info()` to verify whether your Python runtime is linked against OpenSSL 3.5+ with hybrid post-quantum `X25519MLKEM768` TLS key exchange:
+
+```python
+from py_momo_sdk import PyMomoSDK, TlsConfig, get_tls_security_info
+
+tls_info = get_tls_security_info()
+print(tls_info.openssl_version, tls_info.supports_hybrid_pqc_tls)
+
+tls_cfg = TlsConfig(minimum_version="TLSv1.3")
+with PyMomoSDK(config, tls=tls_cfg) as client:
+    balance = client.collection.get_balance()
+    print(balance.available_balance)
+```
+
 ## Settlement polling helpers
 
 Use `wait_for_settlement()` and `async_wait_for_settlement()` (exported from top-level `py_momo_sdk`) to poll until a transaction leaves the pending state with bounded exponential backoff and jitter. Pass `raise_on_failed=True` to convert settled `FAILED` outcomes directly into `TransactionFailedError`:
