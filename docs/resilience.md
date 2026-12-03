@@ -53,6 +53,67 @@ with PyMomoSDK(config, tls=tls_cfg) as client:
     print(balance.available_balance)
 ```
 
+## Authenticated encryption at rest and post-quantum envelopes
+
+Install the optional cryptography extra (`pip install "py-momo-sdk[pqc]"`) to protect sensitive payment artifacts at rest and across internal services using AES-256-GCM and NIST post-quantum algorithms (ML-KEM-768/1024 and ML-DSA-65/87). All envelopes and signatures are wire-compatible with `js-momo-sdk`.
+
+### Encrypting Orange Money context stores with AES-256-GCM
+
+Wrap any `OrangePaymentContextStore` (Redis, PostgreSQL, or in-memory) with `EncryptedOrangeContextStore` so `notif_token` values are encrypted with AES-256-GCM and bound to their `pay_token` via AAD. Pass `previous_keys` for zero-downtime key rotation:
+
+```python
+from py_momo_sdk import (
+    EncryptedOrangeContextStore,
+    OrangeMoneyClient,
+    OrangeMoneyConfig,
+    generate_aes256_key,
+)
+
+primary_key = generate_aes256_key()
+previous_key = generate_aes256_key()
+
+encrypted_store = EncryptedOrangeContextStore(
+    inner=your_redis_or_db_context_store,
+    key=primary_key,
+    key_id="orange-v2",
+    previous_keys={"orange-v1": previous_key},
+)
+
+client = OrangeMoneyClient(
+    OrangeMoneyConfig(
+        client_id="your-client-id",
+        client_secret="your-client-secret",
+        merchant_key="your-merchant-key",
+    ),
+    context_store=encrypted_store,
+)
+```
+
+### Post-quantum ML-KEM envelope encryption
+
+Use `generate_ml_kem_keypair()`, `seal_pqc_envelope()`, and `open_pqc_envelope()` for ML-KEM-768 or ML-KEM-1024 key encapsulation paired with HKDF-SHA256 and AES-256-GCM:
+
+```python
+from py_momo_sdk import (
+    generate_ml_kem_keypair,
+    open_pqc_envelope,
+    seal_pqc_envelope,
+)
+
+recipient = generate_ml_kem_keypair("ML-KEM-768", key_id="ledger-2026")
+envelope = seal_pqc_envelope(
+    b'{"order_id":"ord-100","amount":"5000","currency":"UGX"}',
+    recipient.public_key_pem,
+    aad=b"tenant:acme",
+    key_id=recipient.key_id,
+)
+plaintext = open_pqc_envelope(
+    envelope.to_json(),
+    recipient.private_key_pem,
+    aad=b"tenant:acme",
+)
+```
+
 ## Settlement polling helpers
 
 Use `wait_for_settlement()` and `async_wait_for_settlement()` (exported from top-level `py_momo_sdk`) to poll until a transaction leaves the pending state with bounded exponential backoff and jitter. Pass `raise_on_failed=True` to convert settled `FAILED` outcomes directly into `TransactionFailedError`:

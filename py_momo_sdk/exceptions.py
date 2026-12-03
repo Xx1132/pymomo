@@ -226,3 +226,7 @@ class TransactionFailedError(PyMomoSDKError):
 
 class WebhookVerificationError(PyMomoSDKError):
     """Raised when a webhook payload fails signature verification."""
+
+
+class CryptoError(PyMomoSDKError):
+    """Raised when authenticated encryption, decryption, or signature verification fails."""

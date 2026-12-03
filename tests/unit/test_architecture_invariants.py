@@ -32,6 +32,7 @@ from py_momo_sdk import (
     AsyncWaveClient,
     AsyncWaveProvider,
     BadRequestError,
+    EncryptedOrangeContextStore,
     FlutterwaveClient,
     FlutterwaveConfig,
     FlutterwaveProvider,
@@ -47,6 +48,7 @@ from py_momo_sdk import (
     PaystackClient,
     PaystackConfig,
     PaystackProvider,
+    PqcKeyPair,
     ProductConfig,
     PyMomoSDK,
     PyMomoSDKConfig,
@@ -503,6 +505,27 @@ def test_config_repr_and_exception_body_secret_redaction_invariants() -> None:
                 client_key_password="SENTINEL_TLS_KEY_PASSWORD",
             ),
             ("/etc/ssl/SENTINEL_TLS_KEY.pem", "SENTINEL_TLS_KEY_PASSWORD"),
+        ),
+        (
+            PqcKeyPair(
+                algorithm="ML-KEM-768",
+                public_key_pem="-----BEGIN PUBLIC KEY-----\nPUB\n-----END PUBLIC KEY-----",
+                private_key_pem="SENTINEL_PQC_PRIVATE_KEY_MATERIAL",
+                key_id="k1",
+            ),
+            ("SENTINEL_PQC_PRIVATE_KEY_MATERIAL",),
+        ),
+        (
+            EncryptedOrangeContextStore(
+                inner=object(),  # type: ignore[arg-type]
+                key=b"SENTINEL_32_BYTE_AES_KEY_0123456",
+                key_id="orange-1",
+                previous_keys=[b"SENTINEL_PREV_32_BYTE_KEY_012345"],
+            ),
+            (
+                "SENTINEL_32_BYTE_AES_KEY_0123456",
+                "SENTINEL_PREV_32_BYTE_KEY_012345",
+            ),
         ),
     ]
 

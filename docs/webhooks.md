@@ -152,6 +152,41 @@ assert airtel_event.is_final() is True
 
 You can also pass raw verified UTF-8 JSON `bytes` directly from `verify_raw_webhook_request()`, `create_asgi_webhook_verifier()`, or `verify_django_webhook_request()` into `parse_webhook()`. See [Multi-provider orchestration](providers.md#status-finality-re-querying-and-late-settlement-reconciliation) for reconciling webhook observations against earlier polled snapshots.
 
+### Post-quantum signing of normalized payment events
+
+After verifying an upstream gateway webhook and normalizing it into a `PaymentResult`, you can sign the normalized event with NIST FIPS 204 ML-DSA (`ML-DSA-65` or `ML-DSA-87`) before publishing it to internal queues or downstream billing services (including Node.js services using `js-momo-sdk`):
+
+```python
+from py_momo_sdk import (
+    generate_ml_dsa_keypair,
+    parse_webhook,
+    sign_payment_result,
+    verify_payment_result,
+)
+
+signing_keys = generate_ml_dsa_keypair("ML-DSA-65", key_id="webhook-signer-1")
+event = parse_webhook(
+    "paystack",
+    {
+        "event": "charge.success",
+        "data": {
+            "id": 302961,
+            "status": "success",
+            "reference": "ps-order-1001",
+            "amount": 25000,
+            "currency": "NGN",
+        },
+    },
+)
+signed = sign_payment_result(
+    event,
+    signing_keys.private_key_pem,
+    key_id=signing_keys.key_id,
+)
+verified = verify_payment_result(signed.to_json(), signing_keys.public_key_pem)
+assert verified.reference_id == "ps-order-1001"
+```
+
 ## Timestamped HMAC signatures and framework helpers
 
 For gateways such as Wave that sign webhooks with a replay-protection timestamp (`t=<unix_ts>,v1=<hex>`), use `WebhookHandler.verify_timestamped_hmac_signature()` (passing `timestamp_separator=""` for Wave's live `Wave-Signature` format and an optional `replay_check` callback to reject duplicate deliveries).

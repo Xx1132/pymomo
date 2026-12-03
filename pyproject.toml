@@ -53,6 +53,9 @@ cli = [
 airtel = [
     "cryptography>=50.0.2,<51",
 ]
+pqc = [
+    "cryptography>=50.0.2,<51",
+]
 fastapi = [
     "starlette>=1.7.0,<2",
     "fastapi>=0.111,<1",
