@@ -113,7 +113,7 @@ print(f"Status: {result.status}, successful: {result.is_successful()}")
 
 ### Unified multi-provider webhook parsing
 
-After verifying the webhook's signature, token, or source IP, use `parse_webhook(provider, payload)` (or `router.parse_webhook(provider, payload)`) to map incoming callbacks from any of the seven supported rails (`mtn_momo`, `airtel_money`, `mpesa`, `wave`, `paystack`, `flutterwave`, `orange_money`) into the same `PaymentResult` and `NormalizedStatus` enum, complete with `source=ObservationSource.WEBHOOK` and rail-accurate `finality`:
+After verifying the webhook's signature, token, or source IP, use `parse_webhook(provider, payload)` (or `router.parse_webhook(provider, payload)`) to map incoming callbacks from any of the supported rails (`mtn_momo`, `airtel_money`, `mpesa`, `wave`, `paystack`, `flutterwave`, `orange_money`, `dallopay`) into the same `PaymentResult` and `NormalizedStatus` enum, complete with `source=ObservationSource.WEBHOOK` and rail-accurate `finality`:
 
 ```python
 from py_momo_sdk import NormalizedStatus, ObservationSource, parse_webhook

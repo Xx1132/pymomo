@@ -1,6 +1,6 @@
 <div align="center">
   <h1>Py MoMo SDK</h1>
-  <p><b>Strictly typed Python SDK for MTN Mobile Money, Airtel Money, Wave, Safaricom M-Pesa, Paystack, Flutterwave, and Orange Money</b></p>
+  <p><b>Strictly typed Python SDK for MTN Mobile Money, Airtel Money, Wave, Safaricom M-Pesa, Paystack, Flutterwave, Orange Money, and DalloPay</b></p>
 
   [![PyPI version](https://img.shields.io/pypi/v/py-momo-sdk.svg)](https://pypi.org/project/py-momo-sdk/)
   [![Python versions](https://img.shields.io/pypi/pyversions/py-momo-sdk.svg)](https://pypi.org/project/py-momo-sdk/)
@@ -20,7 +20,7 @@ Py MoMo SDK (`py-momo-sdk` 1.3.3) is a strictly typed Python client library for 
 - **Sync and async parity:** `PyMomoSDK`, `AsyncPyMomoSDK`, `AirtelClient`, `AsyncAirtelClient`, `PaymentRouter`, `AsyncPaymentRouter`, and all provider clients backed by `httpx.Client` and `httpx.AsyncClient`.
 - **Pydantic v2 models:** Fully typed request and response validation and serialization.
 - **Automated token caching:** Thread-safe and async-safe double-checked token management with conditional `expected_token` invalidation and retry-once logic.
-- **Comprehensive African payment coverage:** MTN MoMo Collection (including CIBA and OAuth2 token exchange/refresh), Disbursement, Remittance, and Sandbox; Airtel Money (`AirtelClient` / `AsyncAirtelClient` with `encrypt_airtel_pin()`); Wave; Safaricom M-Pesa (Daraja); Paystack; Flutterwave; and Orange Money behind `PaymentRouter`.
+- **Comprehensive African payment coverage:** MTN MoMo Collection (including CIBA and OAuth2 token exchange/refresh), Disbursement, Remittance, and Sandbox; Airtel Money (`AirtelClient` / `AsyncAirtelClient` with `encrypt_airtel_pin()`); Wave; Safaricom M-Pesa (Daraja); Paystack; Flutterwave; and Orange Money behind `PaymentRouter`, plus DalloPay hosted USDC payment links (`DalloPayProvider`).
 - **Resilience and observability:** Configurable idempotent retries with `Retry-After` and jitter, bounded streaming response caps (`max_response_bytes`), HTTP `3xx` redirect rejection, `wait_for_settlement()` / `async_wait_for_settlement()`, `TelemetryHook` observability events, 18-market MSISDN carrier detection, FastAPI/Starlette and Django webhook verifiers, and a local `py-momo-sdk mock` simulator.
 - **CLI utility:** Optional `py-momo-sdk` Typer CLI for sandbox provisioning, collections, disbursements, remittances, Airtel PIN encryption, webhook verification, carrier lookup, and mock server hosting.
 

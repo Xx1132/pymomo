@@ -16,6 +16,8 @@ from py_momo_sdk import (
     AirtelMoneyProvider,
     AsyncAirtelClient,
     AsyncAirtelMoneyProvider,
+    AsyncDalloPayClient,
+    AsyncDalloPayProvider,
     AsyncFlutterwaveClient,
     AsyncFlutterwaveProvider,
     AsyncMpesaClient,
@@ -32,6 +34,9 @@ from py_momo_sdk import (
     AsyncWaveClient,
     AsyncWaveProvider,
     BadRequestError,
+    DalloPayClient,
+    DalloPayConfig,
+    DalloPayProvider,
     EncryptedOrangeContextStore,
     FlutterwaveClient,
     FlutterwaveConfig,
@@ -124,6 +129,8 @@ SYNC_ASYNC_CLASS_PAIRS: tuple[tuple[type[Any], type[Any]], ...] = (
     (FlutterwaveProvider, AsyncFlutterwaveProvider),
     (OrangeMoneyClient, AsyncOrangeMoneyClient),
     (OrangeMoneyProvider, AsyncOrangeMoneyProvider),
+    (DalloPayClient, AsyncDalloPayClient),
+    (DalloPayProvider, AsyncDalloPayProvider),
 )
 
 
@@ -496,6 +503,13 @@ def test_config_repr_and_exception_body_secret_redaction_invariants() -> None:
                 merchant_key="SENTINEL_OM_MKEY",
             ),
             ("SENTINEL_OM_CID", "SENTINEL_OM_CSEC", "SENTINEL_OM_MKEY"),
+        ),
+        (
+            DalloPayConfig(
+                secret_key="pp_live_" + "5e" * 32,
+                webhook_secret="5f" * 32,
+            ),
+            ("pp_live_" + "5e" * 32, "5f" * 32),
         ),
         (
             TlsConfig(

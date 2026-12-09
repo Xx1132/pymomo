@@ -6,6 +6,16 @@ from py_momo_sdk.providers.airtel import (
     parse_airtel_webhook,
 )
 from py_momo_sdk.providers.base import AsyncPaymentProvider, PaymentProvider
+from py_momo_sdk.providers.dallopay import (
+    AsyncDalloPayClient,
+    AsyncDalloPayProvider,
+    DalloPayClient,
+    DalloPayConfig,
+    DalloPayPaymentIntent,
+    DalloPayProvider,
+    DalloPayWebhookEvent,
+    parse_dallopay_webhook,
+)
 from py_momo_sdk.providers.flutterwave import (
     AsyncFlutterwaveClient,
     AsyncFlutterwaveProvider,
@@ -86,6 +96,8 @@ from py_momo_sdk.providers.wave import (
 __all__ = [
     "AirtelMoneyProvider",
     "AsyncAirtelMoneyProvider",
+    "AsyncDalloPayClient",
+    "AsyncDalloPayProvider",
     "AsyncFlutterwaveClient",
     "AsyncFlutterwaveProvider",
     "AsyncMpesaClient",
@@ -100,6 +112,11 @@ __all__ = [
     "AsyncWaveClient",
     "AsyncWaveProvider",
     "BalanceResult",
+    "DalloPayClient",
+    "DalloPayConfig",
+    "DalloPayPaymentIntent",
+    "DalloPayProvider",
+    "DalloPayWebhookEvent",
     "DisbursementRequest",
     "FlutterwaveClient",
     "FlutterwaveConfig",
@@ -138,6 +155,7 @@ __all__ = [
     "discover_provider_plugins",
     "encrypt_mpesa_security_credential",
     "parse_airtel_webhook",
+    "parse_dallopay_webhook",
     "parse_flutterwave_webhook",
     "parse_mpesa_b2c_callback",
     "parse_mpesa_stk_callback",

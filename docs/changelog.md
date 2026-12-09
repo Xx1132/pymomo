@@ -2,6 +2,11 @@
 
 All notable changes to the Py MoMo SDK (`py-momo-sdk`) project will be documented in this file.
 
+## Unreleased
+
+### Added
+- Added the DalloPay provider (`DalloPayClient`, `AsyncDalloPayClient`, `DalloPayProvider`, `AsyncDalloPayProvider`, `DalloPayConfig`, `parse_dallopay_webhook`) for hosted USDC payment links: idempotent `POST /v1/payment-intents`, `GET /v1/payment-intents/{id}` status polling, `ParcelPay-Signature` webhook verification via `construct_webhook_event()`, and `dallopay` webhook parsing in `PaymentRouter` and `AsyncPaymentRouter`.
+
 ## 1.3.3 - 2026-11-28
 
 ### Security

@@ -1,6 +1,6 @@
 # Multi-provider orchestration
 
-Py MoMo SDK includes a unified provider abstraction and thread-safe routing layer (`PaymentRouter` and `AsyncPaymentRouter`) so applications can integrate seven African mobile money rails and payment gateways behind one normalized interface.
+Py MoMo SDK includes a unified provider abstraction and thread-safe routing layer (`PaymentRouter` and `AsyncPaymentRouter`) so applications can integrate seven African mobile money rails and payment gateways, plus DalloPay USDC payment links, behind one normalized interface.
 
 ## Supported provider adapters
 
@@ -13,6 +13,7 @@ Py MoMo SDK includes a unified provider abstraction and thread-safe routing laye
 | Paystack | `PaystackProvider` | `AsyncPaystackProvider` | Checkout, direct mobile money charge, refunds, transfer recipients, transfers (`16`–`50` char refs), multi-currency balance, SHA-512 webhooks |
 | Flutterwave | `FlutterwaveProvider` | `AsyncFlutterwaveProvider` | Standard payments, direct mobile money charge, ID/ref verification, refunds, transfers & reference reconciliation, currency balance |
 | Orange Money | `OrangeMoneyProvider` | `AsyncOrangeMoneyProvider` | Web payment checkout, `OrangePaymentContextStore` (`notif_token` + context), `notif_url` verification, transaction status |
+| DalloPay | `DalloPayProvider` | `AsyncDalloPayProvider` | Hosted USDC payment links on Base (collections only), idempotent payment intents, status polling, `ParcelPay-Signature` HMAC webhooks |
 
 ## Routing payments across providers
 
@@ -118,6 +119,7 @@ with PaymentRouter(
 | Paystack | Initiation, `pending`, `ongoing`, `queued`, `otp` | `abandoned` (`NormalizedStatus.EXPIRED`) | `success`, `reversed`, `failed`, `rejected`, `blocked` | `True` while non-final or provisional |
 | Flutterwave | Initiation, `pending`, `new` | N/A | `successful`, `completed`, `reversed`, `failed`, `cancelled` | `True` while non-final |
 | Orange Money | Initiation, `INITIATED`, `PENDING` | `EXPIRED` on poll | `SUCCESS`, `FAILED`, `CANCELLED`, confirmed webhooks | `True` while non-final or provisional |
+| DalloPay | Initiation, `CREATED`, `AWAITING_PAYMENT`, `PROCESSING`, `CONFIRMING` | `FAILED` (held for review by DalloPay), `EXPIRED` | `SUCCEEDED`, `CANCELLED`, `REFUNDED` (`NormalizedStatus.REVERSED`) | `True` while non-final or provisional |
 
 ### Reconciling late settlements and cross-rail failover
 
@@ -481,6 +483,66 @@ with OrangeMoneyClient(om_cfg, context_store=shared_store) as om_client:
     )
     print(status.status)
 ```
+
+### DalloPay
+
+[DalloPay](https://dallopay.com) is a non-custodial stablecoin payment gateway. `DalloPayClient` creates a payment intent (`POST /v1/payment-intents`) and returns a hosted `checkout_url` where the payer pays from their own wallet; funds go straight to the merchant's registered wallet. The server key decides the mode:
+
+- `pp_sk_sandbox_...` keys create Base Sepolia test-token (`tUSDT`, `asset_id="base-sepolia-tusdt"`) payments.
+- `pp_live_...` keys create native USDC payments on Base (`asset_id="base:usdc"`) and require a merchant approved for live payments.
+
+`DalloPayProvider.collect()` takes `currency="USD"` and converts the decimal amount to the token's six-decimal base units at face value (`"1.50"` becomes `"1500000"`, 1.5 USDC; no exchange rate is applied). `DalloPayClient.create_payment_intent()` takes base units directly. `success_url` and `cancel_url` must be public HTTPS URLs on an origin registered for the merchant. The `Idempotency-Key` is derived from `external_reference`, so retries (including `max_retries`) never create a second intent. `PaymentRequest.payer_msisdn` is required by the model but is not sent to DalloPay. DalloPay has no payout or balance API: `disburse()` and `get_balance()` raise `NotImplementedError`.
+
+Webhooks are signed with `ParcelPay-Signature: t=<unix_ts>,v1=<hex>` (HMAC-SHA256 over `f"{t}.{raw_body}"`) using the endpoint secret returned when the endpoint is registered. Verify the raw body before parsing, and de-duplicate by the event `id`:
+
+```python
+from py_momo_sdk import (
+    DalloPayClient,
+    DalloPayConfig,
+    DalloPayProvider,
+    PaymentRequest,
+    parse_dallopay_webhook,
+    wait_for_settlement,
+)
+
+config = DalloPayConfig(
+    secret_key="pp_sk_sandbox_your-64-hex-character-key",
+    webhook_secret="your-dallopay-endpoint-signing-secret",
+    success_url="https://your-app.com/orders/1001/paid",
+    cancel_url="https://your-app.com/orders/1001/cancelled",
+)
+
+with DalloPayClient(config) as dallopay_client:
+    dallopay = DalloPayProvider(dallopay_client)
+    created = dallopay.collect(
+        PaymentRequest(
+            amount="1.50",
+            currency="USD",
+            payer_msisdn="not-used-by-dallopay",
+            external_id="order-1001",
+        )
+    )
+    print(created.checkout_url)  # send the payer to the hosted DalloPay checkout
+
+    settled = wait_for_settlement(
+        lambda: dallopay.get_status(created.reference_id),
+        timeout=1800,
+        interval=5,
+        raise_on_failed=True,
+        reference_id=created.reference_id,
+    )
+    print(settled.status, settled.amount, settled.currency)
+
+
+def handle_dallopay_webhook(raw_body: bytes, signature_header: str) -> None:
+    with DalloPayClient(config) as client:
+        event = client.construct_webhook_event(raw_body, signature_header)
+    if event.type.startswith("payment."):
+        result = parse_dallopay_webhook(event.model_dump(by_alias=True))
+        print(event.id, result.reference_id, result.status, result.finality)
+```
+
+Only `payment.*` events map to `PaymentResult`; escrow events (`escrow.*`) are verified by `construct_webhook_event()` but are not payment results.
 
 ## Discovering third-party provider plugins
 

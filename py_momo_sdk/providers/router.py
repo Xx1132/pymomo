@@ -20,6 +20,7 @@ from py_momo_sdk.exceptions import (
 )
 from py_momo_sdk.providers.airtel import parse_airtel_webhook
 from py_momo_sdk.providers.base import AsyncPaymentProvider, PaymentProvider
+from py_momo_sdk.providers.dallopay import parse_dallopay_webhook
 from py_momo_sdk.providers.flutterwave import parse_flutterwave_webhook
 from py_momo_sdk.providers.models import (
     BalanceResult,
@@ -65,6 +66,8 @@ _BUILTIN_WEBHOOK_PARSERS: dict[str, _WebhookParser] = {
     "flw": parse_flutterwave_webhook,
     "orange": parse_orange_webhook,
     "orange_money": parse_orange_webhook,
+    "dallopay": parse_dallopay_webhook,
+    "dallo_pay": parse_dallopay_webhook,
 }
 
 
@@ -103,9 +106,9 @@ def parse_webhook(
 ) -> PaymentResult:
     """Parse a provider webhook payload into a normalized ``PaymentResult``.
 
-    Supports all seven built-in rails (``mtn_momo``, ``airtel_money``, ``mpesa``,
-    ``wave``, ``paystack``, ``flutterwave``, and ``orange_money``) as well as
-    common short aliases (``mtn``, ``airtel``, ``flw``, ``orange``).
+    Supports all eight built-in rails (``mtn_momo``, ``airtel_money``, ``mpesa``,
+    ``wave``, ``paystack``, ``flutterwave``, ``orange_money``, and ``dallopay``) as
+    well as common short aliases (``mtn``, ``airtel``, ``flw``, ``orange``).
 
     Args:
         provider: Provider identifier or alias.
